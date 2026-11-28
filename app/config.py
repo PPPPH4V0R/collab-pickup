@@ -15,6 +15,8 @@ class Config:
         # at startup instead of failing on the first request.
         self.database_url = self._require(env, "DATABASE_URL")
         self.jwt_secret = self._require(env, "JWT_SECRET")
+        # Where the payment provider (MockPay) listens; only the worker calls it.
+        self.payment_url = self._require(env, "PAYMENT_URL")
 
     @staticmethod
     def _require(env, name):
@@ -27,7 +29,7 @@ class Config:
     def redacted(self):
         """What we loaded, safe to print: the database host, never the password."""
         return {"database": self.database_url.split("@")[-1],
-                "jwt_secret": "***"}
+                "jwt_secret": "***", "payment_url": self.payment_url}
 
 
 settings = Config()

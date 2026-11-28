@@ -3,7 +3,7 @@
 # database transaction, held on one pooled connection.
 import json
 from sqlalchemy import create_engine, text
-from app.domain import Item, Batch, BonusStock, Order, OrderLine, Claim, Bonus
+from app.domain import Item, Batch, BonusStock, Order, OrderLine, Claim, Bonus, OutboxEntry
 from app.repository import DuplicateRequest, Repository, UnitOfWork
 
 
@@ -216,6 +216,46 @@ class PostgresUnitOfWork(UnitOfWork):
                   " VALUES (:o, :k, CAST(:p AS jsonb), :c)",
                   {"o": entry.order_id, "k": entry.kind, "p": json.dumps(entry.payload),
                    "c": entry.correlation_id})
+
+    def claim_outbox(self, now, lease, limit):
+        # FOR UPDATE SKIP LOCKED: if another worker is claiming some of these
+        # rows right now, we skip them instead of waiting, so two workers
+        # never take the same entry. Moving next_attempt_at forward (the
+        # lease) keeps them apart after this transaction commits.
+        rows = self._run(
+            "UPDATE outbox SET next_attempt_at = :until"
+            " WHERE id IN (SELECT id FROM outbox"
+            "              WHERE status = 'PENDING' AND next_attempt_at <= :now"
+            "              ORDER BY id LIMIT :n FOR UPDATE SKIP LOCKED)"
+            " RETURNING id, order_id, kind, payload, correlation_id, status, attempts,"
+            "           next_attempt_at, last_error",
+            {"now": now, "until": now + lease, "n": limit}).mappings().all()
+        return sorted((OutboxEntry(**r) for r in rows), key=lambda e: e.id)
+
+    def save_outbox(self, entry):
+        self._run("UPDATE outbox SET status = :s, attempts = :a, next_attempt_at = :t,"
+                  " last_error = :e,"
+                  " processed_at = CASE WHEN :s = 'PENDING' THEN NULL ELSE now() END"
+                  " WHERE id = :id",
+                  {"s": entry.status, "a": entry.attempts, "t": entry.next_attempt_at,
+                   "e": entry.last_error, "id": entry.id})
+
+    # ---------- for the payment worker and staff ----------
+
+    def lock_order(self, order_id):
+        row = self._run("SELECT * FROM orders WHERE id = :id FOR UPDATE",
+                        {"id": order_id}).mappings().first()
+        return self._to_order(row) if row else None
+
+    def overdue_order_ids(self, now):
+        return list(self._run("SELECT id FROM orders WHERE status = 'PENDING_PAYMENT'"
+                              " AND payment_due_by <= :now ORDER BY id",
+                              {"now": now}).scalars())
+
+    def orders_needing_attention(self):
+        rows = self._run("SELECT o.*, u.username FROM orders o JOIN users u ON u.id = o.user_id"
+                         " WHERE o.needs_attention ORDER BY o.created_at").mappings().all()
+        return [(self._to_order(r), r["username"]) for r in rows]
 
     # ---------- idempotency records ----------
 

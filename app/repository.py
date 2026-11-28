@@ -115,6 +115,33 @@ class UnitOfWork(ABC):
     def add_outbox(self, entry):
         """Queue an OutboxEntry; it commits with the rest of this transaction."""
 
+    @abstractmethod
+    def claim_outbox(self, now, lease, limit):
+        """Up to `limit` pending entries that are due, oldest first, skipping
+        rows another worker has locked. Each one's next_attempt_at is pushed
+        `lease` into the future, so after we commit no other worker takes it
+        while we call the provider; if we crash, it is due again after the
+        lease. Returns [OutboxEntry]."""
+
+    @abstractmethod
+    def save_outbox(self, entry):
+        """Write back its status, attempts, next_attempt_at and last_error."""
+
+    # ---------- for the payment worker and staff ----------
+
+    @abstractmethod
+    def lock_order(self, order_id):
+        """Any customer's order by id, locked (FOR UPDATE), or None.
+        Only the worker uses it; customers go through get_order."""
+
+    @abstractmethod
+    def overdue_order_ids(self, now):
+        """Ids of orders still awaiting payment after their payment window."""
+
+    @abstractmethod
+    def orders_needing_attention(self):
+        """[(Order, username)] for orders whose refund failed for good."""
+
     # ---------- idempotency records ----------
 
     @abstractmethod

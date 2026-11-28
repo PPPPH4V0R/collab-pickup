@@ -23,6 +23,9 @@ ENDED_UNPAID = (CANCELLED, EXPIRED, FAILED)   # the order will not go ahead
 # Outbox entries: calls to the payment provider that we owe.
 CHARGE = "CHARGE"
 REFUND = "REFUND"
+OUTBOX_PENDING = "PENDING"      # still to be sent (maybe after a failed try)
+OUTBOX_DONE = "DONE"
+OUTBOX_FAILED = "FAILED"        # given up; the order was dealt with
 CURRENCY = "CAD"
 PAYMENT_WINDOW = timedelta(minutes=15)    # how long the customer has to pay
 
@@ -228,11 +231,15 @@ class OutboxEntry:
     """A call to the payment provider that we owe. It is saved in the same
     transaction as the change it follows from, and a worker sends it later,
     retrying until it is done."""
-    def __init__(self, id, order_id, kind, payload, correlation_id, attempts=0):
+    def __init__(self, id, order_id, kind, payload, correlation_id,
+                 status=OUTBOX_PENDING, attempts=0, next_attempt_at=None, last_error=None):
         self.id, self.order_id, self.kind = id, order_id, kind
         self.payload = payload                       # amount, currency, chargeId
         self.correlation_id = correlation_id         # the request that caused it
+        self.status = status
         self.attempts = attempts                     # failed tries so far
+        self.next_attempt_at = next_attempt_at       # None = as soon as possible
+        self.last_error = last_error
 
     @property
     def idempotency_key(self):

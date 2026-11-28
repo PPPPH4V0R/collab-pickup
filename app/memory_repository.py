@@ -6,6 +6,7 @@
 # as with a database row.
 import copy
 from datetime import datetime, timezone
+from app.domain import OUTBOX_PENDING, PENDING_PAYMENT
 from app.repository import DuplicateRequest, Repository, UnitOfWork
 
 
@@ -125,6 +126,32 @@ class MemoryUnitOfWork(UnitOfWork):
         entry = copy.deepcopy(entry)
         entry.id = len(self.data["outbox"]) + 1
         self.data["outbox"][entry.id] = entry
+
+    def claim_outbox(self, now, lease, limit):
+        due = [e for e in sorted(self.data["outbox"].values(), key=lambda e: e.id)
+               if e.status == OUTBOX_PENDING
+               and (e.next_attempt_at is None or e.next_attempt_at <= now)][:limit]
+        for entry in due:
+            entry.next_attempt_at = now + lease
+        return copy.deepcopy(due)
+
+    def save_outbox(self, entry):
+        self.data["outbox"][entry.id] = copy.deepcopy(entry)
+
+    # ---------- for the payment worker and staff ----------
+
+    def lock_order(self, order_id):
+        return copy.deepcopy(self.data["orders"].get(order_id))
+
+    def overdue_order_ids(self, now):
+        return sorted(o.id for o in self.data["orders"].values()
+                      if o.status == PENDING_PAYMENT and o.payment_due_by <= now)
+
+    def orders_needing_attention(self):
+        names = {u["id"]: u["username"] for u in self.data["users"].values()}
+        flagged = sorted((o for o in self.data["orders"].values() if o.needs_attention),
+                         key=lambda o: o.created_at)
+        return [(copy.deepcopy(o), names.get(o.user_id)) for o in flagged]
 
     # ---------- idempotency records ----------
 

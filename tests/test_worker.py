@@ -1,0 +1,235 @@
+# Tests for the payment worker (app/worker.py) on the in-memory repository,
+# with a fake payment provider and a clock the test moves forward, so every
+# branch runs in milliseconds and never touches the network.
+# Run from the project root: python -m pytest -q tests/test_worker.py
+from datetime import datetime, timedelta, timezone
+import pytest
+from app.domain import Batch, BonusStock, Item
+from app.memory_repository import MemoryRepository
+from app.payment import PaymentDeclined, PaymentTimeout, PaymentUnavailable
+from app.service import OrderService
+from app.worker import LEASE, MAX_ATTEMPTS, Worker
+
+HERO_SET = [{"itemId": "combo-hero-set", "qty": 1}]
+
+
+class FakeProvider:
+    """Plays MockPay. mode: ok, decline, down, timeout (charge made, answer
+    lost), lost (no answer and no charge), refund_fail."""
+    def __init__(self):
+        self.mode = "ok"
+        self.charges, self.refunds = {}, {}      # idempotency key -> id
+        self.charge_calls = 0
+
+    def charge(self, key, amount, currency, request_id):
+        self.charge_calls += 1
+        if self.mode == "decline":
+            raise PaymentDeclined()
+        if self.mode in ("down", "lost"):
+            raise PaymentTimeout() if self.mode == "lost" else PaymentUnavailable("503")
+        self.charges.setdefault(key, f"ch_{len(self.charges) + 1}")
+        if self.mode == "timeout":
+            raise PaymentTimeout()
+        return self.charges[key]
+
+    def find_charge(self, key, request_id):
+        if self.mode == "down":
+            raise PaymentUnavailable("503")
+        return self.charges.get(key)
+
+    def refund(self, key, charge_id, amount, currency, request_id):
+        if self.mode in ("down", "refund_fail"):
+            raise PaymentUnavailable("503")
+        return self.refunds.setdefault(key, f"rf_{len(self.refunds) + 1}")
+
+
+class Clock:
+    def __init__(self):
+        self.now = datetime.now(timezone.utc)
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, **delta):
+        self.now += timedelta(**delta)
+
+
+class Shop:
+    """The demo menu, the customer service, a fake provider and a worker,
+    all sharing one in-memory repository."""
+    def __init__(self):
+        an_hour_ago = datetime.now(timezone.utc) - timedelta(hours=1)
+        self.repo = MemoryRepository(
+            users=[{"id": "u-alice", "username": "alice", "password_hash": "",
+                    "role": "customer"}],
+            items=[Item("burger-hero", "Hero Burger", "single", "14.00", True, 2),
+                   Item("drink-blue-soda", "Blue Soda", "single", "5.50", True, None),
+                   Item("combo-hero-set", "Hero Set", "combo", "19.00", False, None,
+                        {"burger-hero": 1, "drink-blue-soda": 1})],
+            batches=[Batch("b-burger-1", "burger-hero", an_hour_ago, 10, 10),
+                     Batch("b-soda-1", "drink-blue-soda", an_hour_ago, 10, 10)],
+            bonus_stocks=[BonusStock("combo-hero-set", 3)])
+        self.provider, self.clock = FakeProvider(), Clock()
+        self.service = OrderService(self.repo)
+        self.worker = Worker(self.repo, self.provider, self.clock)
+
+    def order(self, key="k1"):
+        return self.service.place_order("u-alice", key, HERO_SET).value["orderId"]
+
+    def status(self, order_id):
+        return self.service.get_order("u-alice", order_id)["status"]
+
+    def stock(self):
+        """(burgers on sale, gifts left), as the menu shows them."""
+        menu = {i["id"]: i for i in self.service.get_menu()["items"]}
+        return menu["burger-hero"]["available"], menu["combo-hero-set"]["bonusRemaining"]
+
+    def flagged(self):
+        with self.repo.unit_of_work() as uow:
+            return [order.id for order, _ in uow.orders_needing_attention()]
+
+    def run_until_quiet(self, rounds=10):
+        """Run the worker, moving the clock past every backoff."""
+        for _ in range(rounds):
+            self.worker.run_once()
+            self.clock.advance(seconds=10)
+
+
+@pytest.fixture
+def shop():
+    return Shop()
+
+
+# ---------- charges ----------
+
+def test_successful_charge_marks_the_order_paid(shop):
+    order_id = shop.order()
+    shop.worker.run_once()
+    assert shop.status(order_id) == "PAID"
+    assert shop.stock() == (9, 2)                  # the units stay sold
+    shop.run_until_quiet()
+    assert shop.provider.charge_calls == 1         # a done entry is never sent again
+
+
+def test_declined_charge_fails_the_order_and_gives_stock_back(shop):
+    shop.provider.mode = "decline"
+    order_id = shop.order()
+    shop.worker.run_once()
+    assert shop.status(order_id) == "FAILED"
+    assert shop.stock() == (10, 3)
+    shop.run_until_quiet()
+    assert shop.provider.charge_calls == 1         # declined is final: no retry
+
+
+def test_timeout_asks_the_provider_and_does_not_charge_twice(shop):
+    shop.provider.mode = "timeout"                 # charged, but the answer is lost
+    order_id = shop.order()
+    shop.worker.run_once()
+    assert shop.status(order_id) == "PAID"
+    assert len(shop.provider.charges) == 1
+
+
+def test_timeout_without_a_charge_is_retried_with_the_same_key(shop):
+    shop.provider.mode = "lost"
+    order_id = shop.order()
+    shop.worker.run_once()
+    assert shop.status(order_id) == "PENDING_PAYMENT"
+    shop.provider.mode = "ok"
+    shop.clock.advance(seconds=1)                  # the first backoff
+    shop.worker.run_once()
+    assert shop.status(order_id) == "PAID"
+    assert list(shop.provider.charges) == [f"charge-{order_id}"]
+
+
+def test_retries_back_off_then_give_up(shop):
+    shop.provider.mode = "down"
+    order_id = shop.order()
+    waits = [1, 2, 4, 8]                           # seconds before tries 2..5
+    shop.worker.run_once()
+    for wait in waits:
+        shop.clock.advance(seconds=wait - 0.5)
+        shop.worker.run_once()                     # too early: nothing is sent
+        shop.clock.advance(seconds=0.5)
+        shop.worker.run_once()
+    assert shop.provider.charge_calls == MAX_ATTEMPTS
+    assert shop.status(order_id) == "FAILED"
+    assert shop.stock() == (10, 3)
+
+
+def test_provider_recovering_before_the_last_try_still_pays(shop):
+    shop.provider.mode = "down"
+    order_id = shop.order()
+    shop.worker.run_once()
+    shop.clock.advance(seconds=1)
+    shop.worker.run_once()                         # 2 failed tries
+    shop.provider.mode = "ok"
+    shop.run_until_quiet()
+    assert shop.status(order_id) == "PAID"
+
+
+# ---------- expiry and late charges ----------
+
+def test_unpaid_order_expires_and_gives_stock_back(shop):
+    shop.provider.mode = "down"
+    order_id = shop.order()
+    shop.worker.run_once()
+    shop.clock.advance(minutes=16)                 # past the 15-minute window
+    shop.worker.run_once()
+    assert shop.status(order_id) == "EXPIRED"
+    assert shop.stock() == (10, 3)
+
+
+def test_charge_arriving_after_expiry_is_refunded(shop):
+    shop.provider.mode = "down"
+    order_id = shop.order()
+    shop.worker.run_once()
+    shop.clock.advance(minutes=16)
+    shop.worker.run_once()                         # expires; the charge is still owed
+    shop.provider.mode = "ok"
+    shop.run_until_quiet()                         # charge goes through, then refund
+    assert shop.status(order_id) == "REFUNDED"
+    assert shop.stock() == (10, 3)                 # given back once, not twice
+    assert len(shop.provider.refunds) == 1
+
+
+def test_charge_arriving_after_cancel_is_refunded(shop):
+    order_id = shop.order()
+    shop.service.cancel_order("u-alice", order_id)  # before the worker charged
+    shop.run_until_quiet()
+    assert shop.status(order_id) == "REFUNDED"
+    assert shop.stock() == (10, 3)
+
+
+# ---------- refunds ----------
+
+def test_cancelling_a_paid_order_refunds_it(shop):
+    order_id = shop.order()
+    shop.worker.run_once()
+    shop.service.cancel_order("u-alice", order_id)
+    assert shop.stock() == (10, 3)
+    shop.worker.run_once()
+    assert shop.status(order_id) == "REFUNDED"
+    assert shop.provider.refunds == {f"refund-{order_id}": "rf_1"}
+
+
+def test_refund_that_keeps_failing_flags_the_order_for_staff(shop):
+    order_id = shop.order()
+    shop.worker.run_once()
+    shop.provider.mode = "refund_fail"
+    shop.service.cancel_order("u-alice", order_id)
+    shop.run_until_quiet()
+    assert shop.status(order_id) == "CANCELLED"
+    assert shop.flagged() == [order_id]
+
+
+# ---------- crashes ----------
+
+def test_entry_claimed_by_a_crashed_worker_is_sent_after_the_lease(shop):
+    order_id = shop.order()
+    with shop.repo.unit_of_work() as uow:          # claimed, then the worker "crashes"
+        uow.claim_outbox(shop.clock(), LEASE, 5)
+    shop.worker.run_once()
+    assert shop.status(order_id) == "PENDING_PAYMENT"   # still leased to the dead worker
+    shop.clock.now += LEASE
+    shop.worker.run_once()
+    assert shop.status(order_id) == "PAID"
