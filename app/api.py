@@ -130,6 +130,13 @@ def add_menu_item(body: schemas.NewItemRequest, user: User = Depends(require_rol
                                  body.perOrderLimit, components, body.bonusGifts)
 
 
+@router.get("/staff/orders-needing-attention", response_model=schemas.AttentionListResponse,
+            responses=errors(401, 403), tags=["staff"])
+def orders_needing_attention(user: User = Depends(require_role("staff"))):
+    """Orders whose refund failed after every retry, oldest first."""
+    return service.orders_needing_attention()
+
+
 @router.post("/items/{item_id}/bonus-gifts", response_model=schemas.MenuItem,
              responses=errors(400, 401, 403, 404, 422), tags=["staff"])
 def add_bonus_gifts(body: schemas.BonusGiftsRequest,

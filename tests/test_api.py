@@ -179,6 +179,20 @@ def test_liveness_needs_nothing():
     assert client.get("/healthz").json() == {"status": "alive"}
 
 
+# ---------- staff: orders needing attention ----------
+
+def test_customer_cannot_see_orders_needing_attention():
+    response = client.get("/staff/orders-needing-attention", headers=ALICE)
+    assert response.status_code == 403
+    assert_error_shape(response, "FORBIDDEN")
+
+
+def test_staff_see_orders_needing_attention():
+    response = client.get("/staff/orders-needing-attention", headers=STAFF)
+    assert response.status_code == 200
+    assert isinstance(response.json()["orders"], list)
+
+
 # ---------- correlation id ----------
 
 def test_every_response_carries_a_request_id():

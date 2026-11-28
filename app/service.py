@@ -210,6 +210,15 @@ class OrderService:
             uow.add_bonus_gifts(item_id, quantity)
             return self._menu_entry_now(uow, item_id)
 
+    def orders_needing_attention(self):
+        """The automatic refund failed for good; a person has to pay these back."""
+        with self.repo.unit_of_work() as uow:
+            flagged = uow.orders_needing_attention()
+        return {"orders": [{"orderId": o.id, "customer": username, "status": o.status,
+                            "total": _money(o.total), "currency": o.currency,
+                            "chargeId": o.charge_id, "createdAt": _iso(o.created_at)}
+                           for o, username in flagged]}
+
     def _menu_entry_now(self, uow, item_id):
         items = uow.load_items()
         batches = uow.load_released_batches(items.keys(), lock=False)

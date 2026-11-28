@@ -688,6 +688,63 @@
         ]
       }
     },
+    "/staff/orders-needing-attention": {
+      "get": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Orders Needing Attention",
+        "description": "Orders whose refund failed after every retry, oldest first.",
+        "operationId": "orders_needing_attention_staff_orders_needing_attention_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/items/{item_id}/bonus-gifts": {
       "post": {
         "tags": [
@@ -843,6 +900,68 @@
   },
   "components": {
     "schemas": {
+      "AttentionListResponse": {
+        "properties": {
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/AttentionOrder"
+            },
+            "type": "array",
+            "title": "Orders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "orders"
+        ],
+        "title": "AttentionListResponse"
+      },
+      "AttentionOrder": {
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "title": "Orderid"
+          },
+          "customer": {
+            "type": "string",
+            "title": "Customer",
+            "description": "The customer's username."
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "total": {
+            "type": "string",
+            "title": "Total"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "chargeId": {
+            "type": "string",
+            "title": "Chargeid",
+            "description": "The payment provider's id of the charge to refund."
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "orderId",
+          "customer",
+          "status",
+          "total",
+          "currency",
+          "chargeId",
+          "createdAt"
+        ],
+        "title": "AttentionOrder",
+        "description": "An order whose automatic refund failed for good: staff refund it by hand."
+      },
       "BatchRequest": {
         "properties": {
           "releaseAt": {
@@ -1345,6 +1464,7 @@
           "status": {
             "type": "string",
             "title": "Status",
+            "description": "PENDING_PAYMENT, PAID, FAILED, EXPIRED, CANCELLED or REFUNDED",
             "examples": [
               "PENDING_PAYMENT"
             ]

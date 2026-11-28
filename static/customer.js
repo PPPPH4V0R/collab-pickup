@@ -121,6 +121,7 @@ document.getElementById("place").addEventListener("click", async () => {
   }
   resultBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
   await Promise.all([loadMenu(), loadOrders()]);
+  watchOrders();
 });
 
 // One sentence for the customer. For "sold out" and "too many" the item's
@@ -143,19 +144,43 @@ function orderErrorText(data) {
 
 const STATUS = {
   PENDING_PAYMENT: { label: "Awaiting payment", pill: "warn" },
+  PAID: { label: "Paid", pill: "ok" },
+  FAILED: { label: "Payment failed", pill: "err" },
+  EXPIRED: { label: "Expired", pill: "" },
   CANCELLED: { label: "Cancelled", pill: "" },
+  REFUNDED: { label: "Refunded", pill: "" },
 };
+
+let orders = [];           // from GET /orders
 
 async function loadOrders() {
   const r = await api("GET", "/orders");
-  const orders = r.data.orders;
+  orders = r.data.orders;
   document.getElementById("orders").innerHTML = orders.length === 0
     ? `<div class="card empty">No orders yet.</div>`
     : orders.map(orderCard).join("");
 }
 
+// Payment and refunds happen in the background, so order statuses change
+// on their own. Look again every few seconds while an order awaits payment,
+// and for a minute after placing or cancelling one.
+let watchUntil = 0;
+
+function watchOrders() {
+  watchUntil = Date.now() + 60000;
+}
+
+setInterval(async () => {
+  const waiting = orders.some(o => o.status === "PENDING_PAYMENT");
+  if (document.hidden || (!waiting && Date.now() > watchUntil)) return;
+  const before = orders.map(o => o.status).join();
+  await loadOrders();
+  if (orders.map(o => o.status).join() !== before) await loadMenu();   // stock may be back
+}, 3000);
+
 function orderCard(o) {
   const pending = o.status === "PENDING_PAYMENT";
+  const cancellable = pending || o.status === "PAID";
   const status = STATUS[o.status] || { label: o.status, pill: "" };
   const gift = o.bonus.length === 0 ? ""
     : o.bonus.every(b => b.included) ? "Included"
@@ -169,7 +194,7 @@ function orderCard(o) {
         </div>
         <div class="row">
           <strong>${esc(o.currency)} ${esc(o.total)}</strong>
-          ${pending ? `<button class="danger small" data-cancel="${esc(o.orderId)}">Cancel</button>` : ""}
+          ${cancellable ? `<button class="danger small" data-cancel="${esc(o.orderId)}">Cancel</button>` : ""}
         </div>
       </div>
       <div class="order-body">
@@ -190,6 +215,7 @@ document.getElementById("orders").addEventListener("click", async event => {
   if (r.ok) showAlert(resultBox, "ok", "Your order has been cancelled.");
   else showAlert(resultBox, "err", errorText(r.data));
   await Promise.all([loadMenu(), loadOrders()]);
+  watchOrders();
 });
 
 // ---------- start ----------

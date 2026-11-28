@@ -85,8 +85,8 @@ class Shop:
         return menu["burger-hero"]["available"], menu["combo-hero-set"]["bonusRemaining"]
 
     def flagged(self):
-        with self.repo.unit_of_work() as uow:
-            return [order.id for order, _ in uow.orders_needing_attention()]
+        """Order ids on the staff list of orders needing attention."""
+        return [o["orderId"] for o in self.service.orders_needing_attention()["orders"]]
 
     def run_until_quiet(self, rounds=10):
         """Run the worker, moving the clock past every backoff."""

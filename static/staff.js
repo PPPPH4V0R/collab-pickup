@@ -44,7 +44,30 @@ function fillSelect(selectOrId, items) {
   if (items.some(i => i.id === chosen)) select.value = chosen;
 }
 
-document.getElementById("refresh").addEventListener("click", loadInventory);
+document.getElementById("refresh").addEventListener("click", () => {
+  loadInventory();
+  loadAttention();
+});
+
+// ---------- orders needing attention: refunds that failed for good ----------
+
+const STATUS_LABEL = { CANCELLED: "Cancelled", EXPIRED: "Expired", FAILED: "Payment failed" };
+
+async function loadAttention() {
+  const r = await api("GET", "/staff/orders-needing-attention");
+  const orders = r.data.orders;
+  document.getElementById("attention").innerHTML = orders.length === 0
+    ? `<tr><td colspan="6" class="empty">Nothing needs attention.</td></tr>`
+    : orders.map(o => `
+      <tr>
+        <td>${esc(formatTime(o.createdAt))}</td>
+        <td>${esc(o.customer)}</td>
+        <td><span class="pill err">${esc(STATUS_LABEL[o.status] || o.status)}</span></td>
+        <td class="num">${esc(o.currency)} ${esc(o.total)}</td>
+        <td class="mono">${esc(o.orderId)}</td>
+        <td class="mono">${esc(o.chargeId)}</td>
+      </tr>`).join("");
+}
 
 // After every staff action: show the result, then refresh the inventory.
 async function submit(button, method, path, body, successText) {
@@ -169,4 +192,5 @@ document.getElementById("combo-form").addEventListener("submit", async event => 
 if (requireRole("staff", "/staff/login")) {
   setReleaseToNow();
   loadInventory().then(addComponentRow);
+  loadAttention();
 }

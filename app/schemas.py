@@ -103,7 +103,8 @@ class BonusResult(BaseModel):
 
 class OrderResponse(BaseModel):
     orderId: str = Field(examples=["ord_81f2c09a3b7d4e15"])
-    status: str = Field(examples=["PENDING_PAYMENT"])
+    status: str = Field(examples=["PENDING_PAYMENT"],
+                        description="PENDING_PAYMENT, PAID, FAILED, EXPIRED, CANCELLED or REFUNDED")
     total: str = Field(examples=["24.50"])
     currency: str = Field(examples=["CAD"])
     paymentDueBy: str
@@ -150,6 +151,21 @@ class NewItemRequest(BaseModel):
 
 class BonusGiftsRequest(BaseModel):
     quantity: int = Field(ge=1, le=1000)
+
+
+class AttentionOrder(BaseModel):
+    """An order whose automatic refund failed for good: staff refund it by hand."""
+    orderId: str
+    customer: str = Field(description="The customer's username.")
+    status: str
+    total: str
+    currency: str
+    chargeId: str = Field(description="The payment provider's id of the charge to refund.")
+    createdAt: str
+
+
+class AttentionListResponse(BaseModel):
+    orders: list[AttentionOrder]
 
 
 class BatchResponse(BaseModel):
