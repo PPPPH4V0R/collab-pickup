@@ -172,7 +172,8 @@ and error codes are demonstrated with `/docs`, the scripts and the tests.
 - **Customer site.** `/login` has *Log in* and *Sign up*; staff accounts are
   refused there. `/customer` shows the menu (price, stock, sold out, combo
   contents, whether a combo still comes with a bonus gift), a cart, and the
-  customer's orders (time, items, total, status, pay-by time, bonus gift,
+  customer's orders (time, items, total, status, pay-by time, bonus gift while
+  the order awaits payment or is paid,
   *Cancel* while awaiting payment or paid). Statuses: Awaiting payment, Paid,
   Payment failed, Expired, Cancelled, Refunded; the page looks again every
   3 seconds while an order awaits payment and for a minute after placing or
@@ -220,11 +221,12 @@ prints each status the order goes through and the stock before and after:
 | 1 | `ok` | `PAID`; the order keeps its burger and gift |
 | 2 | `decline` | `FAILED`; burger and gift go back |
 | 3 | `timeout` (charge made, answer after 10 s) | the worker gives up waiting after 2 s, asks `GET /charges/{key}`, finds the charge: `PAID`, charged once |
-| 4 | `down` | tries fail and back off 1 s, 2 s, ...; the payment window closes (the script moves `payment_due_by` to now): `EXPIRED`, stock back; MockPay recovers, the charge still owed goes through and is refunded at once: `REFUNDED`, stock not given back twice |
-| 5 | `ok` | paid, then cancelled: `CANCELLED`, stock back, then `REFUNDED` |
-| 6 | `refund_fail` | paid, then cancelled; the refund fails 5 times and the order appears in `GET /staff/orders-needing-attention` |
+| 4 | `down` | tries fail and back off 1 s, 2 s, ...; the payment window closes (the script moves `payment_due_by` to now): `EXPIRED`, stock back; MockPay recovers, but no charge is sent for an expired order (MockPay has none from an earlier try): it stays `EXPIRED` |
+| 5 | `timeout_all` (charge made, no answer even to a lookup) | the worker cannot tell whether it charged; the payment window closes: `EXPIRED`, stock back; MockPay answers again, the worker looks the charge up (no new charge) and refunds it: `REFUNDED`, stock not given back twice |
+| 6 | `ok` | paid, then cancelled: `CANCELLED`, stock back, then `REFUNDED` |
+| 7 | `refund_fail` | paid, then cancelled; the refund fails 5 times and the order appears in `GET /staff/orders-needing-attention` |
 
-It takes about 40 seconds and leaves MockPay in mode `ok`. A sample run is in
+It takes about 50 seconds and leaves MockPay in mode `ok`. A sample run is in
 `payment_demo_output.txt` (run against test ports 8001 and 4001). Watch the worker
 and MockPay windows meanwhile: their log lines carry the same correlation id
 as the API request that placed or cancelled the order. Set `API_URL` or
@@ -262,7 +264,7 @@ python -m pytest -q
 | `tests/test_service.py` | the same use cases on the real database, plus 8 concurrent sign-ups with one username, a new item selling after its first batch, and 20 orders racing 10 gift top-ups (the counts must balance) | PostgreSQL running |
 | `tests/test_api.py` | the HTTP layer with FastAPI's TestClient: 401, 403, 400, the error shape, registration (201, 409, role ignored), new menu items (403, 201, 409, 422, 400) | PostgreSQL for the registration tests only |
 | `tests/test_contract.py` | the committed `openapi.json` equals the contract the code generates | nothing |
-| `tests/test_worker.py` | every branch of the payment worker with a fake provider and a test clock: paid, declined, timeout then asked, retries and backoff then give up, expiry, a charge after expiry or cancel refunded, refund failing → needs attention, a crashed worker's entry sent after its lease | nothing |
+| `tests/test_worker.py` | every branch of the payment worker with a fake provider and a test clock: paid, declined, timeout then asked, retries and backoff then give up, expiry, no charge for an expired or cancelled order, an earlier charge found after expiry and refunded, cancel during a charge refunded, refund failing → needs attention, a crashed worker's entry sent after its lease | nothing |
 | `tests/test_worker_postgres.py` | the worker's SQL: two workers never claim the same entry (`SKIP LOCKED`), results commit with the order and the stock, expiry and a failed refund | PostgreSQL running |
 | `tests/test_mockpay.py` | MockPay: one charge per idempotency key, lookup by key, each failure mode | nothing |
 
@@ -351,9 +353,16 @@ constraints are a last line of defence in the database.
   worker asks `GET /charges/{key}` before deciding. If MockPay is unavailable
   the entry is tried again after 1, 2, 4, 8 s; after the 5th failed try a
   charge fails (stock back) and a refund is given up.
+- **No charge for an order that has ended.** Before charging, the worker
+  checks `Order.may_be_charged` (only `PENDING_PAYMENT`). For an order that
+  expired or was cancelled it sends no new charge; it only asks
+  `GET /charges/{key}` whether an earlier try (one that timed out) went
+  through. Found: the charge is recorded and refunded. Not found: the entry
+  is marked `SKIPPED` and nothing is charged. Unreachable: retried as usual.
 - **Compensation.** Declined or failed charges and expired orders give their
-  units and gifts back (`domain.give_back`). A charge that succeeds for an
-  order that was cancelled or expired in the meantime is refunded
+  units and gifts back (`domain.give_back`). A charge that went through for an
+  order that was cancelled or expired in the meantime (found by the lookup
+  above, or cancelled while the charge was in flight) is refunded
   automatically. A refund that keeps failing flags the order
   (`needs_attention`) for staff to pay back by hand.
 - **Order states** (in `domain.py`, an illegal change raises

@@ -15,26 +15,33 @@ HERO_SET = [{"itemId": "combo-hero-set", "qty": 1}]
 
 class FakeProvider:
     """Plays MockPay. mode: ok, decline, down, timeout (charge made, answer
-    lost), lost (no answer and no charge), refund_fail."""
+    lost), lost (no answer and no charge), timeout_all (charge made, and
+    every answer is lost, lookups too), refund_fail.
+    during_charge: optional function run while a charge is in flight."""
     def __init__(self):
         self.mode = "ok"
         self.charges, self.refunds = {}, {}      # idempotency key -> id
         self.charge_calls = 0
+        self.during_charge = None
 
     def charge(self, key, amount, currency, request_id):
         self.charge_calls += 1
+        if self.during_charge:
+            self.during_charge()
         if self.mode == "decline":
             raise PaymentDeclined()
         if self.mode in ("down", "lost"):
             raise PaymentTimeout() if self.mode == "lost" else PaymentUnavailable("503")
         self.charges.setdefault(key, f"ch_{len(self.charges) + 1}")
-        if self.mode == "timeout":
+        if self.mode in ("timeout", "timeout_all"):
             raise PaymentTimeout()
         return self.charges[key]
 
     def find_charge(self, key, request_id):
         if self.mode == "down":
             raise PaymentUnavailable("503")
+        if self.mode == "timeout_all":
+            raise PaymentTimeout()
         return self.charges.get(key)
 
     def refund(self, key, charge_id, amount, currency, request_id):
@@ -179,22 +186,50 @@ def test_unpaid_order_expires_and_gives_stock_back(shop):
     assert shop.stock() == (10, 3)
 
 
-def test_charge_arriving_after_expiry_is_refunded(shop):
+def test_expired_order_is_not_charged_when_the_provider_recovers(shop):
     shop.provider.mode = "down"
     order_id = shop.order()
-    shop.worker.run_once()
+    shop.worker.run_once()                         # 1 failed try: nothing was charged
     shop.clock.advance(minutes=16)
-    shop.worker.run_once()                         # expires; the charge is still owed
+    shop.worker.run_once()                         # expires
     shop.provider.mode = "ok"
-    shop.run_until_quiet()                         # charge goes through, then refund
+    calls = shop.provider.charge_calls
+    shop.run_until_quiet()
+    assert shop.provider.charge_calls == calls     # no new charge after expiry
+    assert shop.status(order_id) == "EXPIRED"
+    assert shop.provider.charges == {} and shop.provider.refunds == {}
+    assert shop.stock() == (10, 3)
+
+
+def test_charge_that_went_through_before_expiry_is_found_and_refunded(shop):
+    shop.provider.mode = "timeout_all"             # charged, but we never heard back
+    order_id = shop.order()
+    shop.worker.run_once()
+    assert shop.status(order_id) == "PENDING_PAYMENT"
+    shop.clock.advance(minutes=16)
+    shop.worker.run_once()                         # expires; the outcome is still unknown
+    shop.provider.mode = "ok"
+    shop.run_until_quiet()                         # asks, finds the charge, refunds it
+    assert shop.provider.charge_calls == 1         # only the very first try charged
     assert shop.status(order_id) == "REFUNDED"
     assert shop.stock() == (10, 3)                 # given back once, not twice
     assert len(shop.provider.refunds) == 1
 
 
-def test_charge_arriving_after_cancel_is_refunded(shop):
+def test_order_cancelled_before_the_worker_runs_is_never_charged(shop):
     order_id = shop.order()
-    shop.service.cancel_order("u-alice", order_id)  # before the worker charged
+    shop.service.cancel_order("u-alice", order_id)
+    shop.run_until_quiet()
+    assert shop.status(order_id) == "CANCELLED"
+    assert shop.provider.charge_calls == 0
+    assert shop.stock() == (10, 3)
+
+
+def test_order_cancelled_while_being_charged_is_refunded(shop):
+    order_id = shop.order()
+    shop.provider.during_charge = lambda: shop.service.cancel_order("u-alice", order_id)
+    shop.worker.run_once()                         # the money comes in for a cancelled order
+    shop.provider.during_charge = None
     shop.run_until_quiet()
     assert shop.status(order_id) == "REFUNDED"
     assert shop.stock() == (10, 3)

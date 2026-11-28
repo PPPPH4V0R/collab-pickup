@@ -242,6 +242,11 @@ class PostgresUnitOfWork(UnitOfWork):
 
     # ---------- for the payment worker and staff ----------
 
+    def find_order(self, order_id):
+        row = self._run("SELECT * FROM orders WHERE id = :id",
+                        {"id": order_id}).mappings().first()
+        return self._to_order(row) if row else None
+
     def lock_order(self, order_id):
         row = self._run("SELECT * FROM orders WHERE id = :id FOR UPDATE",
                         {"id": order_id}).mappings().first()

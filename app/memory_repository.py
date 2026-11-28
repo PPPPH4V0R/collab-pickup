@@ -140,6 +140,9 @@ class MemoryUnitOfWork(UnitOfWork):
 
     # ---------- for the payment worker and staff ----------
 
+    def find_order(self, order_id):
+        return copy.deepcopy(self.data["orders"].get(order_id))
+
     def lock_order(self, order_id):
         return copy.deepcopy(self.data["orders"].get(order_id))
 

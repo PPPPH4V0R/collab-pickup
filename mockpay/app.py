@@ -14,6 +14,8 @@
 #   timeout     the charge is made, but the answer comes after 10 s
 #               (longer than the caller waits): the caller cannot tell
 #               whether it was charged
+#   timeout_all like timeout, and looking a charge up is just as slow:
+#               the caller cannot even find out
 #   down        every call fails with 503
 #   refund_fail refunds fail with 503; charges still succeed
 #
@@ -25,7 +27,7 @@ from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 
 app = FastAPI(title="MockPay")
-MODES = {"ok", "decline", "slow", "timeout", "down", "refund_fail"}
+MODES = {"ok", "decline", "slow", "timeout", "timeout_all", "down", "refund_fail"}
 state = {"mode": "ok"}
 CHARGES = {}      # idempotency key -> charge
 REFUNDS = {}      # idempotency key -> refund
@@ -72,7 +74,7 @@ def create_charge(body: dict, idempotency_key: str = Header(),
     CHARGES[idempotency_key] = charge
     log("charge.created", key=idempotency_key, charge_id=charge["id"],
         amount=charge["amount"], correlation_id=x_request_id)
-    if mode == "timeout":
+    if mode in ("timeout", "timeout_all"):
         time.sleep(10)          # the charge is made, but the answer is too late
     return answer(201, charge)
 
@@ -81,6 +83,8 @@ def create_charge(body: dict, idempotency_key: str = Header(),
 def get_charge(key: str, x_request_id: str | None = Header(default=None)):
     """How a caller whose request timed out finds out what happened."""
     log("charge.looked_up", key=key, found=key in CHARGES, correlation_id=x_request_id)
+    if state["mode"] == "timeout_all":
+        time.sleep(10)
     if key not in CHARGES:
         return answer(404, {"error": "not_found"})
     return answer(200, CHARGES[key])

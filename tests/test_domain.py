@@ -158,6 +158,12 @@ def order_in(status, charge_id=None):
     return placed
 
 
+def test_only_a_waiting_order_may_be_charged():
+    assert order_in(PENDING_PAYMENT).may_be_charged
+    for status in (PAID, FAILED, EXPIRED, CANCELLED, REFUNDED):
+        assert not order_in(status).may_be_charged
+
+
 def test_charge_makes_a_waiting_order_paid():
     placed = order_in(PENDING_PAYMENT)
     placed.mark_paid("ch_1")

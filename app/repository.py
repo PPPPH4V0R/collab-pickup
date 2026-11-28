@@ -130,6 +130,10 @@ class UnitOfWork(ABC):
     # ---------- for the payment worker and staff ----------
 
     @abstractmethod
+    def find_order(self, order_id):
+        """Any customer's order by id, not locked, or None (worker only)."""
+
+    @abstractmethod
     def lock_order(self, order_id):
         """Any customer's order by id, locked (FOR UPDATE), or None.
         Only the worker uses it; customers go through get_order."""

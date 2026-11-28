@@ -60,6 +60,11 @@ class Worker:
 
     def _charge(self, entry):
         key, pay = entry.idempotency_key, entry.payload
+        with self.repo.unit_of_work() as uow:
+            order = uow.find_order(entry.order_id)
+        if not order.may_be_charged:
+            self._charge_for_ended_order(entry)
+            return
         try:
             charge_id = self.payment.charge(key, pay["amount"], pay["currency"],
                                             entry.correlation_id)
@@ -76,12 +81,25 @@ class Worker:
                 raise              # not made: retry later, with the same key
         self._charged(entry, charge_id)
 
+    def _charge_for_ended_order(self, entry):
+        """The order expired or was cancelled before we charged it. Send no
+        new charge; only ask whether an earlier try (one that timed out)
+        went through. If it did, record it, which queues a refund."""
+        charge_id = self.payment.find_charge(entry.idempotency_key, entry.correlation_id)
+        if charge_id is not None:
+            self._charged(entry, charge_id)
+            return
+        with self.repo.unit_of_work() as uow:
+            entry.status = domain.OUTBOX_SKIPPED
+            uow.save_outbox(entry)
+        log("charge.skipped", order_id=entry.order_id, reason="order ended before payment")
+
     def _charged(self, entry, charge_id):
         with self.repo.unit_of_work() as uow:
             order = uow.lock_order(entry.order_id)
             order.mark_paid(charge_id)
             if order.owes_refund:
-                # Cancelled or expired while we were charging: pay it back.
+                # The order ended while the money was being taken: pay it back.
                 uow.add_outbox(domain.refund_for(order, entry.correlation_id))
             uow.save_order(order)
             entry.status = domain.OUTBOX_DONE

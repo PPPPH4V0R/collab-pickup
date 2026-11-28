@@ -26,6 +26,7 @@ REFUND = "REFUND"
 OUTBOX_PENDING = "PENDING"      # still to be sent (maybe after a failed try)
 OUTBOX_DONE = "DONE"
 OUTBOX_FAILED = "FAILED"        # given up; the order was dealt with
+OUTBOX_SKIPPED = "SKIPPED"      # a charge not sent: the order ended first
 CURRENCY = "CAD"
 PAYMENT_WINDOW = timedelta(minutes=15)    # how long the customer has to pay
 
@@ -164,6 +165,12 @@ class Order:
         self.lines, self.claims, self.bonuses = lines, claims, bonuses
         self.charge_id = charge_id                  # the provider's id, once charged
         self.needs_attention = needs_attention      # a person has to refund by hand
+
+    @property
+    def may_be_charged(self):
+        """Only an order still awaiting payment may be charged. Once it has
+        expired or been cancelled, no new charge is sent for it."""
+        return self.status == PENDING_PAYMENT
 
     @property
     def owes_refund(self):

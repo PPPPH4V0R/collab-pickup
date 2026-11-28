@@ -6,9 +6,11 @@
 #   2. card declined                      -> FAILED, burger and gift back
 #   3. MockPay answers too late           -> worker asks MockPay -> PAID, charged once
 #   4. MockPay down, payment window ends  -> retries with backoff -> EXPIRED, stock back;
-#                                            MockPay recovers, the late charge is refunded
-#   5. paid order cancelled               -> CANCELLED, stock back -> REFUNDED
-#   6. refund keeps failing               -> on the staff list of orders needing attention
+#                                            MockPay recovers: no charge is sent for it
+#   5. charged, but no answer at all,     -> EXPIRED, stock back; MockPay answers again:
+#      payment window ends                   the worker finds the charge and refunds it
+#   6. paid order cancelled               -> CANCELLED, stock back -> REFUNDED
+#   7. refund keeps failing               -> on the staff list of orders needing attention
 #
 # Failures are switched on MockPay itself (POST /admin/mode), never in our API.
 # Needs the three processes running (start.bat). It resets the demo data first.
@@ -102,7 +104,7 @@ def branch(title, mode):
     show("stock before", stock())
 
 
-# ---------- the six branches ----------
+# ---------- the seven branches ----------
 
 def charge_succeeds():
     branch("1. Charge succeeds", "ok")
@@ -131,33 +133,57 @@ def answer_too_late():
     show("our order", f"charge_id {ours} -- the worker asked instead of charging again")
 
 
-def provider_down():
-    branch("4. MockPay is down", "down")
-    order_id = place()
+def watch_tries(order_id, tries):
+    """Print each failed charge try until there have been `tries` of them."""
     seen = 0
-    def two_failed_tries():
+    def enough():
         nonlocal seen
         entry = outbox(order_id, "CHARGE")
         if entry["attempts"] > seen:
             seen = entry["attempts"]
             show(f"try {seen}", f"failed ({entry['last_error']}), "
                                 f"next try in {2 ** (seen - 1)} s")
-        return seen >= 2
-    wait_until(two_failed_tries, "two failed tries")
+        return seen >= tries
+    wait_until(enough, f"{tries} failed tries")
+
+
+def close_payment_window(order_id):
     with engine.begin() as conn:      # demo only: let the 15-minute payment window end now
         conn.execute(text("UPDATE orders SET payment_due_by = now() WHERE id = :o"),
                      {"o": order_id})
     show("time passes", "the payment window closes")
     wait_for_status(order_id, "EXPIRED")
     show("stock after", stock() + "  (given back)")
-    print("  -- MockPay comes back; the charge still owed now goes through, too late --")
+
+
+def provider_down():
+    branch("4. MockPay is down until the payment window closes", "down")
+    order_id = place()
+    watch_tries(order_id, 2)
+    close_payment_window(order_id)
+    print("  -- MockPay comes back --")
+    set_mode("ok")
+    wait_until(lambda: outbox(order_id, "CHARGE")["status"] == "SKIPPED", "the charge to be dropped")
+    show("charge", "not sent: the order had expired, and MockPay has no charge from an earlier try")
+    show("order", f"{status(order_id)} -- never charged, nothing to refund")
+
+
+def charged_but_never_told():
+    branch("5. The charge is made, but no answer comes, not even to a lookup", "timeout_all")
+    order_id = place()
+    watch_tries(order_id, 1)
+    close_payment_window(order_id)
+    print("  -- MockPay answers again --")
     set_mode("ok")
     wait_for_status(order_id, "REFUNDED")
+    charge = httpx.get(f"{PAY}/charges/charge-{order_id}").json()
+    show("MockPay", f"charge {charge['id']} was made by try 1; the worker only looked it up,")
+    show("", "sent no new charge, and refunded it because the order had expired")
     show("stock after", stock() + "  (unchanged: given back only once)")
 
 
 def cancel_after_paying():
-    branch("5. Customer cancels a paid order", "ok")
+    branch("6. Customer cancels a paid order", "ok")
     order_id = place()
     wait_for_status(order_id, "PAID")
     cancelled = httpx.post(f"{API}/orders/{order_id}/cancel", headers=ALICE).json()
@@ -167,7 +193,7 @@ def cancel_after_paying():
 
 
 def refund_keeps_failing():
-    branch("6. Refund keeps failing", "ok")
+    branch("7. Refund keeps failing", "ok")
     order_id = place()
     wait_for_status(order_id, "PAID")
     set_mode("refund_fail")
@@ -195,6 +221,7 @@ if __name__ == "__main__":
     card_declined()
     answer_too_late()
     provider_down()
+    charged_but_never_told()
     cancel_after_paying()
     refund_keeps_failing()
     print("\nMockPay is back in mode ok.")

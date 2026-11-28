@@ -52,6 +52,16 @@ def test_two_workers_never_claim_the_same_entry(service):
         assert uow.claim_outbox(now, LEASE, 5) == []
 
 
+def test_ended_order_gets_no_charge_on_postgres(service):
+    provider = FakeProvider()
+    cancelled = place(service, "k1")
+    service.cancel_order("u-alice", cancelled)
+    Worker(repo, provider).run_once()
+    assert provider.charge_calls == 0
+    assert row("SELECT status FROM outbox WHERE order_id = :id", id=cancelled)["status"] == \
+        "SKIPPED"
+
+
 def test_worker_results_commit_with_the_order_and_the_stock(service):
     provider = FakeProvider()
     worker = Worker(repo, provider)                   # the real clock
@@ -75,7 +85,7 @@ def test_worker_results_commit_with_the_order_and_the_stock(service):
 
 def test_expiry_and_a_failed_refund_on_postgres(service):
     provider = FakeProvider()
-    provider.mode = "down"
+    provider.mode = "timeout_all"                     # charged, but we never heard back
     late = place(service, "k1")
     worker = Worker(repo, provider, Clock())          # a clock the test moves forward
     worker.run_once()
@@ -86,11 +96,11 @@ def test_expiry_and_a_failed_refund_on_postgres(service):
     assert row("SELECT status FROM orders WHERE id = :id", id=late)["status"] == "EXPIRED"
     assert row("SELECT remaining FROM batches WHERE id = 'b-burger-1'")["remaining"] == 10
 
-    provider.mode = "refund_fail"                     # charges work, refunds never do
+    provider.mode = "refund_fail"                     # the charge is found; refunds never work
     for _ in range(10):
         worker.clock.advance(seconds=10)
         worker.run_once()
-    flagged = row("SELECT status, needs_attention FROM orders WHERE id = :id", id=late)
-    assert flagged == {"status": "EXPIRED", "needs_attention": True}
+    flagged = row("SELECT status, charge_id, needs_attention FROM orders WHERE id = :id", id=late)
+    assert flagged == {"status": "EXPIRED", "charge_id": "ch_1", "needs_attention": True}
     with repo.unit_of_work() as uow:
         assert [(o.id, name) for o, name in uow.orders_needing_attention()] == [(late, "alice")]

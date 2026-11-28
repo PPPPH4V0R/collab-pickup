@@ -182,7 +182,8 @@ function orderCard(o) {
   const pending = o.status === "PENDING_PAYMENT";
   const cancellable = pending || o.status === "PAID";
   const status = STATUS[o.status] || { label: o.status, pill: "" };
-  const gift = o.bonus.length === 0 ? ""
+  // An order that has ended gave its gifts back: show them only while it goes ahead.
+  const gift = !cancellable || o.bonus.length === 0 ? ""
     : o.bonus.every(b => b.included) ? "Included"
     : o.bonus.some(b => b.included) ? "Partly included" : "Ran out";
   return `
