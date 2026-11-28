@@ -2,6 +2,8 @@
 # the one error shape of the contract, add the health checks and serve
 # the three test pages.
 # Run: uvicorn app.main:app --host 127.0.0.1 --port 8000
+import re
+import time
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -12,6 +14,7 @@ from app import api
 from app.auth import AuthError
 from app.config import settings
 from app.domain import DomainError
+from app.logs import correlation_id, log, new_correlation_id
 from app.postgres_repository import PostgresRepository, make_engine
 from app.service import OrderService, error_body
 
@@ -50,6 +53,13 @@ Every error has the shape `{"error": {"code", "message", "details"}}`.
 `POST /orders` needs an `Idempotency-Key`. Resending the same key with the same body
 returns the original answer with the header `Idempotency-Replayed: true`.
 GET requests and `POST /orders/{id}/cancel` can always be retried safely.
+
+A new order is `PENDING_PAYMENT`; payment happens in the background, and the order then
+becomes `PAID`, `FAILED` (declined) or `EXPIRED` (unpaid after `paymentDueBy`). A cancelled
+order is `CANCELLED`; if it had been paid it becomes `REFUNDED` once the money is back.
+
+Every response carries an `X-Request-ID` header. Send your own (letters, digits, `-`, `_`,
+at most 64) to find your request in our logs; otherwise one is made for you.
 """
 
 app = FastAPI(title="Collab Pickup API", version="0.1.0", description=DESCRIPTION)
@@ -80,9 +90,30 @@ def http_error(request, exc):
 
 @app.exception_handler(Exception)
 def unexpected_error(request, exc):
-    # Never send a stack trace to the caller.
+    # Never send a stack trace to the caller; the log keeps what happened.
+    log("error", level="error", method=request.method, path=request.url.path,
+        error=repr(exc))
     return JSONResponse({"error": error_body("INTERNAL_ERROR", "Something went wrong.")},
                         status_code=500)
+
+
+# ---------- correlation id: one per request, in every log line ----------
+
+REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+@app.middleware("http")
+async def correlate(request, call_next):
+    """Take the caller's X-Request-ID (if it is a sensible id) or make one,
+    keep it for every log line of this request, and send it back."""
+    given = request.headers.get("X-Request-ID", "")
+    correlation_id.set(given if REQUEST_ID.match(given) else new_correlation_id())
+    start = time.perf_counter()
+    response = await call_next(request)
+    log("request", method=request.method, path=request.url.path,
+        status=response.status_code, ms=round((time.perf_counter() - start) * 1000, 1))
+    response.headers["X-Request-ID"] = correlation_id.get()
+    return response
 
 
 # ---------- health checks ----------

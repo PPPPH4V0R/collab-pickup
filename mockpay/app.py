@@ -32,7 +32,7 @@ REFUNDS = {}      # idempotency key -> refund
 
 
 def log(event, **fields):
-    """One JSON line per event, carrying the caller's request id."""
+    """One JSON line per event, carrying the caller's X-Request-ID."""
     print(json.dumps({"ts": round(time.time(), 3), "service": "mockpay",
                       "event": event, **fields}), flush=True)
 
@@ -46,7 +46,7 @@ async def down_mode(request: Request, call_next):
     """In 'down' mode everything but the admin switch answers 503."""
     if state["mode"] == "down" and not request.url.path.startswith("/admin"):
         log("unavailable", path=request.url.path,
-            request_id=request.headers.get("X-Request-ID"))
+            correlation_id=request.headers.get("X-Request-ID"))
         return answer(503, {"error": "service_unavailable"})
     return await call_next(request)
 
@@ -57,21 +57,21 @@ async def down_mode(request: Request, call_next):
 def create_charge(body: dict, idempotency_key: str = Header(),
                   x_request_id: str | None = Header(default=None)):
     if idempotency_key in CHARGES:                  # a retry: same key, same charge
-        log("charge.replayed", key=idempotency_key, request_id=x_request_id)
+        log("charge.replayed", key=idempotency_key, correlation_id=x_request_id)
         return answer(200, CHARGES[idempotency_key])
 
     mode = state["mode"]
     if mode == "slow":
         time.sleep(1.5)
     if mode == "decline":
-        log("charge.declined", key=idempotency_key, request_id=x_request_id)
+        log("charge.declined", key=idempotency_key, correlation_id=x_request_id)
         return answer(402, {"error": "card_declined"})
 
     charge = {"id": f"ch_{uuid.uuid4().hex[:10]}", "amount": body.get("amount"),
               "currency": body.get("currency"), "status": "succeeded"}
     CHARGES[idempotency_key] = charge
     log("charge.created", key=idempotency_key, charge_id=charge["id"],
-        amount=charge["amount"], request_id=x_request_id)
+        amount=charge["amount"], correlation_id=x_request_id)
     if mode == "timeout":
         time.sleep(10)          # the charge is made, but the answer is too late
     return answer(201, charge)
@@ -80,7 +80,7 @@ def create_charge(body: dict, idempotency_key: str = Header(),
 @app.get("/charges/{key}")
 def get_charge(key: str, x_request_id: str | None = Header(default=None)):
     """How a caller whose request timed out finds out what happened."""
-    log("charge.looked_up", key=key, found=key in CHARGES, request_id=x_request_id)
+    log("charge.looked_up", key=key, found=key in CHARGES, correlation_id=x_request_id)
     if key not in CHARGES:
         return answer(404, {"error": "not_found"})
     return answer(200, CHARGES[key])
@@ -92,21 +92,21 @@ def get_charge(key: str, x_request_id: str | None = Header(default=None)):
 def create_refund(body: dict, idempotency_key: str = Header(),
                   x_request_id: str | None = Header(default=None)):
     if idempotency_key in REFUNDS:
-        log("refund.replayed", key=idempotency_key, request_id=x_request_id)
+        log("refund.replayed", key=idempotency_key, correlation_id=x_request_id)
         return answer(200, REFUNDS[idempotency_key])
 
     mode = state["mode"]
     if mode == "slow":
         time.sleep(1.5)
     if mode == "refund_fail":
-        log("refund.failed", key=idempotency_key, request_id=x_request_id)
+        log("refund.failed", key=idempotency_key, correlation_id=x_request_id)
         return answer(503, {"error": "refund_failed"})
 
     refund = {"id": f"rf_{uuid.uuid4().hex[:10]}", "chargeId": body.get("chargeId"),
               "amount": body.get("amount"), "status": "refunded"}
     REFUNDS[idempotency_key] = refund
     log("refund.created", key=idempotency_key, refund_id=refund["id"],
-        charge_id=refund["chargeId"], request_id=x_request_id)
+        charge_id=refund["chargeId"], correlation_id=x_request_id)
     return answer(201, refund)
 
 

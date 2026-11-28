@@ -2,10 +2,14 @@
 # Tokens are made with auth.issue(), so no password is needed; these
 # requests are all refused at the door before they reach the database.
 # Run from the project root: python -m pytest -q tests/test_api.py
+import json
 import secrets
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from app.auth import issue, verify
-from app.main import app
+from app.main import app, repo
+
+engine = repo.engine
 
 client = TestClient(app)
 ALICE = {"Authorization": f"Bearer {issue('u-alice', 'customer')}"}
@@ -173,3 +177,34 @@ def test_home_redirects_to_the_customer_sign_in():
 
 def test_liveness_needs_nothing():
     assert client.get("/healthz").json() == {"status": "alive"}
+
+
+# ---------- correlation id ----------
+
+def test_every_response_carries_a_request_id():
+    assert client.get("/healthz").headers["X-Request-ID"].startswith("req_")
+
+
+def test_a_sensible_request_id_is_kept_and_anything_else_replaced():
+    kept = client.get("/healthz", headers={"X-Request-ID": "my-trace_1"})
+    replaced = client.get("/healthz", headers={"X-Request-ID": "x" * 65})
+    assert kept.headers["X-Request-ID"] == "my-trace_1"
+    assert replaced.headers["X-Request-ID"].startswith("req_")
+
+
+def test_the_charge_carries_the_id_of_the_request_that_placed_the_order(capsys):
+    # This one reaches the database: the order goes to whoever registers here.
+    token = client.post("/auth/register", json={"username": new_username(),
+                                                "password": "long-enough"}).json()
+    response = client.post("/orders", json={"lines": [{"itemId": "fries", "qty": 1}]},
+                           headers={"Authorization": f"Bearer {token['accessToken']}",
+                                    "Idempotency-Key": secrets.token_hex(8),
+                                    "X-Request-ID": "trace-me-1"})
+    order_id = response.json()["orderId"]
+    with engine.connect() as conn:
+        saved = conn.execute(text("SELECT correlation_id FROM outbox WHERE order_id = :o"),
+                             {"o": order_id}).scalar()
+    assert saved == "trace-me-1"
+    lines = [json.loads(l) for l in capsys.readouterr().out.splitlines() if l.startswith("{")]
+    events = {l["event"] for l in lines if l["correlation_id"] == "trace-me-1"}
+    assert {"order.placed", "request"} <= events

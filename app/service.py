@@ -9,6 +9,7 @@ import secrets
 import time
 from datetime import datetime, timezone
 from app import auth, domain
+from app.logs import correlation_id, log
 from app.repository import DuplicateRequest
 
 
@@ -39,6 +40,7 @@ class OrderService:
             user = uow.find_user(username)
         if user is None or not auth.check_password(password, user["password_hash"]):
             # Same answer for "no such user" and "wrong password".
+            log("login.failed", level="warning", username=username)
             raise auth.AuthError("INVALID_CREDENTIALS", "Wrong username or password.")
         return self._token(user)
 
@@ -51,6 +53,7 @@ class OrderService:
             if not uow.add_user(user):
                 # The unique username decides between two concurrent sign-ups.
                 raise domain.UsernameTaken(username=username)
+        log("user.registered", user_id=user["id"])
         return self._token(user)
 
     def _token(self, user):
@@ -93,7 +96,10 @@ class OrderService:
                 outcome = self._place(uow, user_id, lines, lock=True, demo_delay=demo_delay)
                 uow.record_outcome(user_id, key, request_hash, outcome.stored())
                 return outcome                                   # COMMIT on exit
-        return self._idempotent(user_id, key, request_hash, attempt)
+        out = self._idempotent(user_id, key, request_hash, attempt)
+        log("order.placed" if out.ok else "order.refused", user_id=user_id,
+            order_id=out.value.get("orderId"), code=out.code, replayed=out.replayed)
+        return out
 
     def place_order_unsafe(self, user_id, lines, demo_delay=0.0):
         """Control group for the race demo ONLY (never called by the API).
@@ -122,7 +128,7 @@ class OrderService:
         uow.add_order(order)
         # The intent to charge commits together with the order (or not at
         # all). No network call here: the worker charges later.
-        uow.add_outbox(domain.charge_for(order, correlation_id=None))
+        uow.add_outbox(domain.charge_for(order, correlation_id.get()))
         return Outcome(True, self._order_dto(order))
 
     def _idempotent(self, user_id, key, request_hash, attempt):
@@ -163,8 +169,10 @@ class OrderService:
             if order.cancel():
                 return_stock(uow, order)
                 if order.owes_refund:            # it was paid: pay the money back
-                    uow.add_outbox(domain.refund_for(order, correlation_id=None))
+                    uow.add_outbox(domain.refund_for(order, correlation_id.get()))
                 uow.save_order(order)
+        log("order.cancelled", user_id=user_id, order_id=order_id,
+            refund_queued=order.owes_refund)
         return self._order_dto(order)
 
     # ---------- staff ----------
