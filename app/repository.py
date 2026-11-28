@@ -109,6 +109,12 @@ class UnitOfWork(ABC):
     def save_order(self, order):
         """Write back its status, charge id and needs_attention flag."""
 
+    # ---------- outbox: payment calls we owe ----------
+
+    @abstractmethod
+    def add_outbox(self, entry):
+        """Queue an OutboxEntry; it commits with the rest of this transaction."""
+
     # ---------- idempotency records ----------
 
     @abstractmethod

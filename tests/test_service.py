@@ -132,3 +132,41 @@ def test_adding_gifts_while_orders_take_them_loses_nothing(service):
     assert sum(1 for r in results[:20] if r.ok) == 10
     assert gifts_left() == 3 + 10 - given                 # start + added - handed out
 
+
+
+# ---------- the outbox: the intent to charge commits with the order ----------
+
+def outbox():
+    with engine.connect() as conn:
+        return conn.execute(text("SELECT order_id, kind, payload, status FROM outbox"
+                                 " ORDER BY id")).mappings().all()
+
+
+def test_order_and_its_charge_are_saved_together(service):
+    out = service.place_order("u-alice", "k1", HERO_SET)
+    service.place_order("u-alice", "k1", HERO_SET)              # a replay adds nothing
+    [entry] = outbox()
+    assert (entry["order_id"], entry["kind"], entry["status"]) == \
+        (out.value["orderId"], "CHARGE", "PENDING")
+    assert entry["payload"] == {"amount": "19.00", "currency": "CAD"}
+
+
+def test_refused_order_queues_no_charge(service):
+    service.place_order("u-alice", "k1", [{"itemId": "drink-blue-soda", "qty": 11}])
+    assert outbox() == []
+
+
+def test_cancelling_a_paid_order_gives_stock_back_and_queues_a_refund(service):
+    order_id = service.place_order("u-alice", "k1", HERO_SET).value["orderId"]
+    with engine.begin() as conn:                                 # as if the worker had charged
+        conn.execute(text("UPDATE orders SET status = 'PAID', charge_id = 'ch_1'"
+                          " WHERE id = :id"), {"id": order_id})
+    assert service.cancel_order("u-alice", order_id)["status"] == "CANCELLED"
+    assert (remaining("b-burger-1"), gifts_left()) == (10, 3)
+    assert [(e["kind"], e["payload"]["chargeId"]) for e in outbox()[1:]] == [("REFUND", "ch_1")]
+
+
+def test_cancelling_an_unpaid_order_queues_no_refund(service):
+    order_id = service.place_order("u-alice", "k1", HERO_SET).value["orderId"]
+    service.cancel_order("u-alice", order_id)
+    assert [e["kind"] for e in outbox()] == ["CHARGE"]

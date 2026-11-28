@@ -20,6 +20,7 @@ class MemoryRepository(Repository):
             "bonus": {s.combo_id: s for s in bonus_stocks},
             "orders": {},
             "outcomes": {},              # (user_id, key) -> (request_hash, outcome)
+            "outbox": {},                # entry id -> OutboxEntry
         }
 
     def unit_of_work(self):
@@ -117,6 +118,13 @@ class MemoryUnitOfWork(UnitOfWork):
 
     def save_order(self, order):
         self.data["orders"][order.id] = copy.deepcopy(order)
+
+    # ---------- outbox: payment calls we owe ----------
+
+    def add_outbox(self, entry):
+        entry = copy.deepcopy(entry)
+        entry.id = len(self.data["outbox"]) + 1
+        self.data["outbox"][entry.id] = entry
 
     # ---------- idempotency records ----------
 

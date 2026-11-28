@@ -209,6 +209,14 @@ class PostgresUnitOfWork(UnitOfWork):
                      row["payment_due_by"], row["created_at"], lines, claims, bonuses,
                      row["charge_id"], row["needs_attention"])
 
+    # ---------- outbox: payment calls we owe ----------
+
+    def add_outbox(self, entry):
+        self._run("INSERT INTO outbox (order_id, kind, payload, correlation_id)"
+                  " VALUES (:o, :k, CAST(:p AS jsonb), :c)",
+                  {"o": entry.order_id, "k": entry.kind, "p": json.dumps(entry.payload),
+                   "c": entry.correlation_id})
+
     # ---------- idempotency records ----------
 
     def find_outcome(self, user_id, key):

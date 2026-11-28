@@ -120,6 +120,9 @@ class OrderService:
             time.sleep(demo_delay)        # demo only: widen the gap between check and write
         uow.save_stock(batches, gifts.values())
         uow.add_order(order)
+        # The intent to charge commits together with the order (or not at
+        # all). No network call here: the worker charges later.
+        uow.add_outbox(domain.charge_for(order, correlation_id=None))
         return Outcome(True, self._order_dto(order))
 
     def _idempotent(self, user_id, key, request_hash, attempt):
@@ -152,17 +155,15 @@ class OrderService:
     def cancel_order(self, user_id, order_id):
         with self.repo.unit_of_work() as uow:
             # Ownership check: looked up by id AND owner, locked so two
-            # cancels of the same order cannot both give units back.
+            # cancels of the same order (or a cancel and the payment worker)
+            # cannot both act on it.
             order = uow.get_order(order_id, user_id, lock=True)
             if order is None:
                 raise domain.OrderNotFound(orderId=order_id)
             if order.cancel():
-                # Same lock order as placing an order: batches, then gifts.
-                batches = uow.lock_batches(c.batch_id for c in order.claims)
-                gifts = uow.load_bonus_stock(
-                    (b.combo_id for b in order.bonuses if b.included), lock=True)
-                domain.give_back(order, batches, gifts)
-                uow.save_stock(batches.values(), gifts.values())
+                return_stock(uow, order)
+                if order.owes_refund:            # it was paid: pay the money back
+                    uow.add_outbox(domain.refund_for(order, correlation_id=None))
                 uow.save_order(order)
         return self._order_dto(order)
 
@@ -246,6 +247,15 @@ class OrderService:
                        else "Bonus gifts for this combo have run out."}
                       for b in order.bonuses],
         }
+
+
+def return_stock(uow, order):
+    """Give an order's units and bonus gifts back, in our own database.
+    Same lock order as placing an order: batches, then gifts."""
+    batches = uow.lock_batches(c.batch_id for c in order.claims)
+    gifts = uow.load_bonus_stock((b.combo_id for b in order.bonuses if b.included), lock=True)
+    domain.give_back(order, batches, gifts)
+    uow.save_stock(batches.values(), gifts.values())
 
 
 def _money(amount):

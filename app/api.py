@@ -103,7 +103,8 @@ def get_order(order_id: str = Path(pattern=schemas.ID_PATTERN),
              responses=errors(401, 403, 404, 409), tags=["orders"])
 def cancel_order(order_id: str = Path(pattern=schemas.ID_PATTERN),
                  user: User = Depends(require_role("customer"))):
-    """Cancel your own order; its units and bonus gifts go back to stock.
+    """Cancel your own order while it is awaiting payment or paid; its units
+    and bonus gifts go back to stock, and a paid order is refunded.
     Cancelling an already cancelled order returns it unchanged."""
     return service.cancel_order(user.id, order_id)
 
