@@ -106,7 +106,8 @@ class UnitOfWork(ABC):
         """The user's orders, newest first."""
 
     @abstractmethod
-    def save_order_status(self, order): ...
+    def save_order(self, order):
+        """Write back its status, charge id and needs_attention flag."""
 
     # ---------- idempotency records ----------
 

@@ -5,8 +5,24 @@
 from datetime import timedelta
 from decimal import Decimal
 
+# Order statuses. The life of an order:
+#   PENDING_PAYMENT -> PAID      the charge went through
+#   PENDING_PAYMENT -> FAILED    declined, or the provider could not be reached
+#   PENDING_PAYMENT -> EXPIRED   still unpaid when the payment window closed
+#   PENDING_PAYMENT -> CANCELLED the customer cancelled
+#   PAID            -> CANCELLED the customer cancelled; the money is refunded
+#   CANCELLED / EXPIRED / FAILED that still hold a charge -> REFUNDED
 PENDING_PAYMENT = "PENDING_PAYMENT"
+PAID = "PAID"
+FAILED = "FAILED"
+EXPIRED = "EXPIRED"
 CANCELLED = "CANCELLED"
+REFUNDED = "REFUNDED"
+ENDED_UNPAID = (CANCELLED, EXPIRED, FAILED)   # the order will not go ahead
+
+# Outbox entries: calls to the payment provider that we owe.
+CHARGE = "CHARGE"
+REFUND = "REFUND"
 CURRENCY = "CAD"
 PAYMENT_WINDOW = timedelta(minutes=15)    # how long the customer has to pay
 
@@ -77,6 +93,11 @@ class NotACombo(DomainError):
     message = "Bonus gifts belong to combos; this item is not a combo."
 
 
+class InvalidTransition(DomainError):
+    code = "INVALID_TRANSITION"
+    message = "The order cannot make this status change."
+
+
 # ---------- accounts ----------
 
 def new_customer(user_id, username, password_hash):
@@ -133,22 +154,104 @@ class Bonus:
 
 class Order:
     def __init__(self, id, user_id, status, total, currency, payment_due_by,
-                 created_at, lines, claims, bonuses):
+                 created_at, lines, claims, bonuses, charge_id=None, needs_attention=False):
         self.id, self.user_id, self.status = id, user_id, status
         self.total, self.currency = total, currency
         self.payment_due_by, self.created_at = payment_due_by, created_at
         self.lines, self.claims, self.bonuses = lines, claims, bonuses
+        self.charge_id = charge_id                  # the provider's id, once charged
+        self.needs_attention = needs_attention      # a person has to refund by hand
+
+    @property
+    def owes_refund(self):
+        """Money was taken but the order will not go ahead: pay it back."""
+        return self.charge_id is not None and self.status in ENDED_UNPAID
 
     def cancel(self):
         """Move the order to CANCELLED. Returns True when its units and bonus
         gifts must be given back, False when it was already cancelled
-        (cancelling twice is not an error, and gives nothing back twice)."""
+        (cancelling twice is not an error, and gives nothing back twice).
+        A paid order can be cancelled too; owes_refund is then True."""
         if self.status == CANCELLED:
             return False
-        if self.status != PENDING_PAYMENT:
+        if self.status not in (PENDING_PAYMENT, PAID):
             raise OrderNotCancellable(orderId=self.id, status=self.status)
         self.status = CANCELLED
         return True
+
+    def mark_paid(self, charge_id):
+        """The provider took the money. A waiting order becomes PAID. If the
+        order was cancelled, expired or failed in the meantime, the charge is
+        only recorded, and owes_refund tells the caller to pay it back."""
+        if self.charge_id is not None:
+            # One charge per order: a second one would mean charging twice.
+            raise InvalidTransition(orderId=self.id, status=self.status)
+        if self.status == PENDING_PAYMENT:
+            self.status = PAID
+        self.charge_id = charge_id
+
+    def mark_failed(self):
+        """The charge was declined or could not be made. Returns True when the
+        units and gifts must be given back, False when the order had already
+        ended (cancelled or expired) and gave them back then."""
+        if self.status in (CANCELLED, EXPIRED):
+            return False
+        if self.status != PENDING_PAYMENT:
+            raise InvalidTransition(orderId=self.id, status=self.status)
+        self.status = FAILED
+        return True
+
+    def is_overdue(self, now):
+        return self.status == PENDING_PAYMENT and now >= self.payment_due_by
+
+    def expire(self, now):
+        """The payment window closed before any charge went through. The
+        caller gives the units and gifts back."""
+        if not self.is_overdue(now):
+            raise InvalidTransition(orderId=self.id, status=self.status)
+        self.status = EXPIRED
+
+    def mark_refunded(self):
+        if not self.owes_refund:
+            raise InvalidTransition(orderId=self.id, status=self.status)
+        self.status = REFUNDED
+
+    def flag_for_attention(self):
+        """The automatic refund failed for good: a person must pay the
+        customer back (the order stays as it is, flagged)."""
+        if not self.owes_refund:
+            raise InvalidTransition(orderId=self.id, status=self.status)
+        self.needs_attention = True
+
+
+class OutboxEntry:
+    """A call to the payment provider that we owe. It is saved in the same
+    transaction as the change it follows from, and a worker sends it later,
+    retrying until it is done."""
+    def __init__(self, id, order_id, kind, payload, correlation_id, attempts=0):
+        self.id, self.order_id, self.kind = id, order_id, kind
+        self.payload = payload                       # amount, currency, chargeId
+        self.correlation_id = correlation_id         # the request that caused it
+        self.attempts = attempts                     # failed tries so far
+
+    @property
+    def idempotency_key(self):
+        """Derived from the order, so every retry sends the SAME key and the
+        provider charges (or refunds) at most once."""
+        return f"{self.kind.lower()}-{self.order_id}"
+
+
+def charge_for(order, correlation_id):
+    return OutboxEntry(None, order.id, CHARGE,
+                       {"amount": f"{order.total:.2f}", "currency": order.currency},
+                       correlation_id)
+
+
+def refund_for(order, correlation_id):
+    return OutboxEntry(None, order.id, REFUND,
+                       {"chargeId": order.charge_id, "amount": f"{order.total:.2f}",
+                        "currency": order.currency},
+                       correlation_id)
 
 
 # ---------- rules for placing an order ----------
@@ -235,11 +338,12 @@ def _take_from_batches(item_id, qty, batches):
     return claims
 
 
-# ---------- rules for cancelling ----------
+# ---------- giving stock back (compensation) ----------
 
 def give_back(order, batches, bonus_stock):
-    """Return a cancelled order's units to the batches they came from,
-    and its bonus gifts to the combo's count.
+    """Return the units of an order that will not go ahead (cancelled,
+    failed or expired) to the batches they came from, and its bonus gifts
+    to the combo's count.
     batches: {batch_id: Batch}; bonus_stock: {combo_id: BonusStock}."""
     for claim in order.claims:
         batches[claim.batch_id].remaining += claim.qty

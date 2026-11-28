@@ -115,8 +115,8 @@ class MemoryUnitOfWork(UnitOfWork):
         mine.sort(key=lambda o: o.created_at, reverse=True)
         return copy.deepcopy(mine)
 
-    def save_order_status(self, order):
-        self.data["orders"][order.id].status = order.status
+    def save_order(self, order):
+        self.data["orders"][order.id] = copy.deepcopy(order)
 
     # ---------- idempotency records ----------
 

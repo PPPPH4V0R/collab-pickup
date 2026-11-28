@@ -1,13 +1,14 @@
 # Unit tests for the business rules in app/domain.py.
 # Plain Python objects only: no database, no web framework.
 # Run from the project root: python -m pytest -q tests/test_domain.py
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import pytest
 from app.domain import (Batch, BonusStock, Item, Order, BatchNotAllowed, InvalidItem,
-                        NotACombo, OrderNotCancellable, PerOrderLimit, SoldOut, UnknownItem,
-                        available, check_per_order_limits, check_takes_bonus_gifts, give_back,
-                        new_batch, new_menu_item, place_order, units_needed,
-                        PENDING_PAYMENT, CANCELLED)
+                        InvalidTransition, NotACombo, OrderNotCancellable, PerOrderLimit,
+                        SoldOut, UnknownItem, available, charge_for, check_per_order_limits,
+                        check_takes_bonus_gifts, give_back, new_batch, new_menu_item,
+                        place_order, refund_for, units_needed,
+                        PENDING_PAYMENT, PAID, FAILED, EXPIRED, CANCELLED, REFUNDED)
 
 NOW = datetime(2026, 11, 13, 12, 0, tzinfo=timezone.utc)
 
@@ -142,10 +143,115 @@ def test_cancelling_twice_gives_nothing_back_the_second_time():
     assert placed.cancel() is False
 
 
-def test_only_pending_orders_can_be_cancelled():
-    paid = Order("ord_1", "u-alice", "PAID", 0, "CAD", NOW, NOW, [], [], [])
-    with pytest.raises(OrderNotCancellable):
-        paid.cancel()
+def test_failed_or_expired_orders_cannot_be_cancelled():
+    for status in (FAILED, EXPIRED, REFUNDED):
+        with pytest.raises(OrderNotCancellable):
+            order_in(status).cancel()
+
+
+# ---------- the payment lifecycle ----------
+
+def order_in(status, charge_id=None):
+    """An order of 1 fries that is already in the given status."""
+    placed = order([("fries", 1)], [], {})
+    placed.status, placed.charge_id = status, charge_id
+    return placed
+
+
+def test_charge_makes_a_waiting_order_paid():
+    placed = order_in(PENDING_PAYMENT)
+    placed.mark_paid("ch_1")
+    assert (placed.status, placed.charge_id, placed.owes_refund) == (PAID, "ch_1", False)
+
+
+def test_a_second_charge_is_refused():
+    paid = order_in(PAID, "ch_1")
+    with pytest.raises(InvalidTransition):
+        paid.mark_paid("ch_2")
+
+
+def test_cancelling_a_paid_order_owes_a_refund():
+    paid = order_in(PAID, "ch_1")
+    assert paid.cancel() is True                     # units go back too
+    assert paid.status == CANCELLED and paid.owes_refund
+
+
+def test_charge_after_cancel_is_kept_as_a_refund_owed():
+    # The customer cancelled while the worker was charging: the money came
+    # in for an order that will not go ahead, so it must be paid back.
+    cancelled = order_in(CANCELLED)
+    cancelled.mark_paid("ch_1")
+    assert cancelled.status == CANCELLED and cancelled.owes_refund
+
+
+def test_charge_after_expiry_is_kept_as_a_refund_owed():
+    expired = order_in(EXPIRED)
+    expired.mark_paid("ch_1")
+    assert expired.status == EXPIRED and expired.owes_refund
+
+
+def test_failed_charge_gives_units_back_once():
+    placed = order_in(PENDING_PAYMENT)
+    assert placed.mark_failed() is True
+    assert placed.status == FAILED
+
+
+def test_failed_charge_after_cancel_gives_nothing_back_again():
+    for status in (CANCELLED, EXPIRED):
+        ended = order_in(status)
+        assert ended.mark_failed() is False
+        assert ended.status == status
+
+
+def test_paid_order_cannot_fail():
+    with pytest.raises(InvalidTransition):
+        order_in(PAID, "ch_1").mark_failed()
+
+
+def test_order_expires_only_after_its_payment_window():
+    placed = order_in(PENDING_PAYMENT)
+    assert not placed.is_overdue(NOW)
+    with pytest.raises(InvalidTransition):
+        placed.expire(NOW)
+    later = placed.payment_due_by + timedelta(seconds=1)
+    placed.expire(later)
+    assert placed.status == EXPIRED
+
+
+def test_paid_order_never_expires():
+    paid = order_in(PAID, "ch_1")
+    later = paid.payment_due_by + timedelta(hours=1)
+    assert not paid.is_overdue(later)
+    with pytest.raises(InvalidTransition):
+        paid.expire(later)
+
+
+def test_refund_ends_the_order_as_refunded():
+    cancelled = order_in(CANCELLED, "ch_1")
+    cancelled.mark_refunded()
+    assert cancelled.status == REFUNDED and not cancelled.owes_refund
+
+
+def test_nothing_to_refund_without_a_charge():
+    with pytest.raises(InvalidTransition):
+        order_in(CANCELLED).mark_refunded()
+    with pytest.raises(InvalidTransition):
+        order_in(PAID, "ch_1").mark_refunded()       # still going ahead
+
+
+def test_failed_refund_flags_the_order_for_a_person():
+    cancelled = order_in(CANCELLED, "ch_1")
+    cancelled.flag_for_attention()
+    assert cancelled.needs_attention and cancelled.status == CANCELLED
+
+
+def test_outbox_entries_use_one_key_per_order_and_kind():
+    paid = order_in(PAID, "ch_1")
+    charge, refund = charge_for(paid, "req_1"), refund_for(paid, "req_1")
+    assert charge.idempotency_key == "charge-ord_1"
+    assert refund.idempotency_key == "refund-ord_1"
+    assert charge.payload == {"amount": "4.50", "currency": "CAD"}
+    assert refund.payload["chargeId"] == "ch_1"
 
 
 # ---------- menu availability and staff rules ----------

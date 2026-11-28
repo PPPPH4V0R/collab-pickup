@@ -187,9 +187,12 @@ class PostgresUnitOfWork(UnitOfWork):
                          {"u": user_id}).mappings().all()
         return [self._to_order(r) for r in rows]
 
-    def save_order_status(self, order):
-        self._run("UPDATE orders SET status = :s WHERE id = :id",
-                  {"s": order.status, "id": order.id})
+    def save_order(self, order):
+        """Write back what can change after an order is placed."""
+        self._run("UPDATE orders SET status = :s, charge_id = :c, needs_attention = :n"
+                  " WHERE id = :id",
+                  {"s": order.status, "c": order.charge_id, "n": order.needs_attention,
+                   "id": order.id})
 
     def _to_order(self, row):
         p = {"o": row["id"]}
@@ -203,7 +206,8 @@ class PostgresUnitOfWork(UnitOfWork):
             "SELECT combo_id, included FROM order_bonuses WHERE order_id = :o ORDER BY id",
             p).mappings()]
         return Order(row["id"], row["user_id"], row["status"], row["total"], row["currency"],
-                     row["payment_due_by"], row["created_at"], lines, claims, bonuses)
+                     row["payment_due_by"], row["created_at"], lines, claims, bonuses,
+                     row["charge_id"], row["needs_attention"])
 
     # ---------- idempotency records ----------
 

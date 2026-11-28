@@ -163,7 +163,7 @@ class OrderService:
                     (b.combo_id for b in order.bonuses if b.included), lock=True)
                 domain.give_back(order, batches, gifts)
                 uow.save_stock(batches.values(), gifts.values())
-                uow.save_order_status(order)
+                uow.save_order(order)
         return self._order_dto(order)
 
     # ---------- staff ----------
