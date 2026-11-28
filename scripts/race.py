@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # import app/ and seed.py
 
 from sqlalchemy import text
+from app import logs
 from app.config import settings
 from app.postgres_repository import PostgresRepository, make_engine
 from app.service import OrderService
@@ -25,6 +26,7 @@ DEMO_DELAY = 0.2       # seconds between "check stock" and "write stock back"
 
 engine = make_engine(settings.database_url)
 service = OrderService(PostgresRepository(engine))
+logs.enabled = False        # 100 log lines would hide the result
 
 
 def order_lines(i):

@@ -12,6 +12,7 @@ import time
 import uuid
 
 correlation_id = contextvars.ContextVar("correlation_id", default=None)
+enabled = True        # a script that prints its own report (race.py) turns logs off
 
 
 def new_correlation_id():
@@ -19,6 +20,8 @@ def new_correlation_id():
 
 
 def log(event, level="info", **fields):
+    if not enabled:
+        return
     record = {"ts": round(time.time(), 3), "level": level, "event": event,
               "correlation_id": correlation_id.get(), **fields}
     print(json.dumps(record, default=str), flush=True)

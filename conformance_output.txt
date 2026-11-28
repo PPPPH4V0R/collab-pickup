@@ -1,43 +1,44 @@
 Schemathesis v4.33.2
 ━━━━━━━━━━━━━━━━━━━━
 
- ✅  Loaded specification from http://127.0.0.1:8000/openapi.json (in 0.48s)
+ ✅  Loaded specification from http://127.0.0.1:8001/openapi.json (in 0.51s)
 
-     Base URL:         http://127.0.0.1:8000/
+     Base URL:         http://127.0.0.1:8001/
      Specification:    Open API 3.1.0
-     Operations:       12 selected / 12 total
+     Operations:       13 selected / 13 total
 
  ✅  API capabilities:
 
      Supports NULL byte in headers:                            ✘
      Accepts backslash and control characters in URL paths:    ✓
 
- ✅  Examples (in 0.56s)
+ ✅  Examples (in 0.74s)
 
-     ✅  4 passed  ⏭   8 skipped
+     ✅  4 passed  ⏭   9 skipped
 
- ✅  Coverage (in 2.47s)
+ ✅  Coverage (in 2.75s)
 
-     ✅ 12 passed
+     ✅ 13 passed
 
- ✅  Fuzzing (in 11.68s)
+ ✅  Fuzzing (in 12.08s)
 
-     ✅ 12 passed
+     ✅ 13 passed
 
- ✅  Stateful (in 2.97s)
+ ✅  Stateful (in 3.36s)
 
-     Scenarios:    63
-     API Links:    6 covered / 12 selected / 12 total (12 inferred)
+     Scenarios:    65
+     API Links:    4 covered / 12 selected / 12 total (12 inferred)
 
-     ✅ 63 passed
+     ✅ 65 passed
 
 =================================== WARNINGS ===================================
 
-Authentication failed: 4 operations returned only 401/403 responses
+Authentication failed: 5 operations returned only 401/403 responses
 
 401 Unauthorized (1 operation):
   - POST /auth/login
-403 Forbidden (3 operations):
+403 Forbidden (4 operations):
+  - GET /staff/orders-needing-attention
   - POST /items
   - POST /items/{item_id}/batches
   - POST /items/{item_id}/bonus-gifts
@@ -53,8 +54,8 @@ Schema validation mismatch: 1 operation mostly rejected generated data due to va
 =================================== SUMMARY ====================================
 
 API Operations:
-  Selected: 12/12
-  Tested: 12
+  Selected: 13/13
+  Tested: 13
 
 Test Phases:
   ✅ Examples
@@ -63,12 +64,12 @@ Test Phases:
   ✅ Stateful
 
 Warnings:
-  ⚠️ Authentication failed: 4 operations returned only 401/403 responses
+  ⚠️ Authentication failed: 5 operations returned only 401/403 responses
   ⚠️ Schema validation mismatch: 1 operation mostly rejected generated data
 
 Test cases:
-  1081 generated, 1081 passed
+  1109 generated, 1109 passed
 
 Seed: 387
 
-============================= 2 warnings in 17.89s =============================
+============================= 2 warnings in 19.14s =============================

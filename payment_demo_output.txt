@@ -1,0 +1,51 @@
+Demo data reset. API http://127.0.0.1:8001, MockPay http://127.0.0.1:4001
+
+=== 1. Charge succeeds (MockPay mode: ok) ===
+  stock before : 10 burgers on sale, 3 gifts left
+  placed       : PENDING_PAYMENT, CAD 19.00 -- 9 burgers on sale, 2 gifts left
+  +0.3 s       : PAID
+  stock after  : 9 burgers on sale, 2 gifts left  (the order keeps its burger and gift)
+
+=== 2. Card declined (MockPay mode: decline) ===
+  stock before : 9 burgers on sale, 2 gifts left
+  placed       : PENDING_PAYMENT, CAD 19.00 -- 8 burgers on sale, 1 gift left
+  +1.0 s       : FAILED
+  stock after  : 9 burgers on sale, 2 gifts left  (given back)
+
+=== 3. MockPay answers after the worker's 2 s timeout (MockPay mode: timeout) ===
+  stock before : 9 burgers on sale, 2 gifts left
+  placed       : PENDING_PAYMENT, CAD 19.00 -- 8 burgers on sale, 1 gift left
+  +2.9 s       : PAID
+  MockPay      : one charge for key charge-ord_a578c10ca2be9d24: ch_afc2e07332
+  our order    : charge_id ch_afc2e07332 -- the worker asked instead of charging again
+
+=== 4. MockPay is down (MockPay mode: down) ===
+  stock before : 8 burgers on sale, 1 gift left
+  placed       : PENDING_PAYMENT, CAD 19.00 -- 7 burgers on sale, 0 gifts left
+  try 1        : failed (provider answered 503), next try in 1 s
+  try 2        : failed (provider answered 503), next try in 2 s
+  time passes  : the payment window closes
+  +1.0 s       : EXPIRED
+  stock after  : 8 burgers on sale, 1 gift left  (given back)
+  -- MockPay comes back; the charge still owed now goes through, too late --
+  +1.9 s       : REFUNDED
+  stock after  : 8 burgers on sale, 1 gift left  (unchanged: given back only once)
+
+=== 5. Customer cancels a paid order (MockPay mode: ok) ===
+  stock before : 8 burgers on sale, 1 gift left
+  placed       : PENDING_PAYMENT, CAD 19.00 -- 7 burgers on sale, 0 gifts left
+  +1.0 s       : PAID
+  cancel       : CANCELLED
+  stock now    : 8 burgers on sale, 1 gift left  (given back)
+  +1.0 s       : REFUNDED
+
+=== 6. Refund keeps failing (MockPay mode: ok) ===
+  stock before : 8 burgers on sale, 1 gift left
+  placed       : PENDING_PAYMENT, CAD 19.00 -- 7 burgers on sale, 0 gifts left
+  +1.0 s       : PAID
+  MockPay mode : refund_fail
+  cancel       : CANCELLED
+  refund       : gave up after 5 tries: provider answered 503
+  staff list   : alice, CAD 19.00, charge ch_139d31580b -- a person refunds it by hand
+
+MockPay is back in mode ok.
