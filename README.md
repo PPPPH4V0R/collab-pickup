@@ -27,7 +27,7 @@ MockPay (port 4000), PostgreSQL (port 5434).
 
 ## Features
 
-- `GET /menu`: items and combos with live availability; whether each combo still has its bonus gift; `nextRelease` (when more goes on sale, for a sold-out combo when it can be sold again); `readyIfOrderedNow`
+- `GET /menu`: items and combos with live availability; whether each combo still has its bonus gift; `nextRelease` (a single item: when its next batch goes on sale; a combo: when its next bonus gifts are released, with `nextBonusGifts`); `readyIfOrderedNow`
 - `POST /orders`: place an order; `Idempotency-Key` header required
   - combos are expanded into their items; one stock pool per item
   - per-order limits (e.g. at most 2 Hero Burgers per order, alone or in combos)
@@ -44,7 +44,7 @@ MockPay (port 4000), PostgreSQL (port 5434).
 - Waitlist (customers) for a sold-out limited single item: `POST /items/{id}/waitlist`, `GET /waitlist`, `DELETE /waitlist/{id}`, `POST /waitlist/{id}/claim`. A unit that comes back goes straight to the first person waiting and is held for them for 10 minutes; it never shows as on sale (see "Waitlist")
 - `POST /items/{id}/batches` (staff only): schedule a release batch
 - `POST /items` (staff only): add a single item or a combo to the menu. A combo is made of existing single items and uses their stock and per-order limits; a new limited item shows as sold out until it gets a batch. Id taken → `409 ITEM_ID_TAKEN`; a broken menu rule → `422 INVALID_ITEM` with `details.reason`
-- `POST /items/{id}/bonus-gifts` (staff only): add bonus gifts to a combo, in one atomic `UPDATE ... SET remaining = remaining + n` so a concurrent order is never lost
+- `POST /items/{id}/bonus-gifts` (staff only): add bonus gifts to a combo, in one atomic `UPDATE ... SET remaining = remaining + n` so a concurrent order is never lost; with an optional `releaseAt` (with a time zone) the gifts are scheduled and the payment worker releases them at that time, exactly once
 - `GET /staff/orders-needing-attention` (staff only): orders whose refund failed after every retry, or whose payment could not be confirmed either way, for a person to check and refund by hand
 - `POST /auth/login`: username + password → JWT (15 minutes)
 - `POST /auth/register`: sign up as a **customer** (never staff) and get a token at once; a taken username → `409 USERNAME_TAKEN`
@@ -60,7 +60,8 @@ MockPay (port 4000), PostgreSQL (port 5434).
 the first version of the contract; orders gained new status values (`PAID`,
 `FAILED`, `EXPIRED`, `REFUNDED`, `PREPARING`, `READY`, `PICKED_UP`) in the
 existing `status` string and a new field `readyBy`; menu entries gained
-`nextRelease` and the menu `readyIfOrderedNow`. These are **backward-compatible**
+`nextRelease` and `nextBonusGifts`, the menu `readyIfOrderedNow`, and adding bonus
+gifts an optional `releaseAt`. These are **backward-compatible**
 changes: they only add operations, fields and values, no field was removed or renamed,
 so existing clients keep working unchanged. Items cannot be edited or deleted
 through the API on purpose: existing orders refer to them (their lines, prices
@@ -86,7 +87,8 @@ app/
   logs.py        JSON log lines with the correlation id (a ContextVar)
 mockpay/app.py   MockPay, the stand-in payment provider (its own process, data in memory;
                  failures forced per request with X-Demo-* headers)
-migrations/      001_core.sql, 002_waitlist_outbox.sql, 003_payments.sql, 004_pickup_waitlist.sql
+migrations/      001_core.sql, 002_waitlist_outbox.sql, 003_payments.sql, 004_pickup_waitlist.sql,
+                 005_rejoin_gift_releases.sql
 migrate.py       applies the migrations in order, once each
 seed.py          resets the database to the demo data
 scripts/         payment_demo.py, waitlist_demo.py, race.py, double_submit.py, attacks.py,
@@ -151,7 +153,8 @@ password `collab123`. It is demo data, set in `seed.py`; the real secrets
 (the database password and `JWT_SECRET`) stay in `.env`.
 Demo menu: Hero Burger (limited, max 2 per order; 10 on sale now, 6 more in a
 batch that opens tomorrow), Blue Soda (limited, 10), Fries (unlimited), and
-the Hero Set combo (burger + soda) with 3 bonus gifts.
+the Hero Set combo (burger + soda) with 3 bonus gifts and 3 more scheduled for
+tomorrow.
 
 ### 5. Run it: three processes and the database
 
@@ -180,9 +183,10 @@ and error codes are demonstrated with `/docs`, the scripts and the tests.
 
 - **Customer site.** `/login` has *Log in* and *Sign up*; staff accounts are
   refused there. `/customer` shows the menu (price, stock, sold out, combo
-  contents, whether a combo still comes with a bonus gift; on a sold-out item,
-  and on a combo where "Bonus gifts have run out" or that is sold out,
-  "Next batch: <time> · <countdown>", ticking every second), a cart with a
+  contents, whether a combo still comes with a bonus gift; on a sold-out
+  single item "Next batch: <time> · <countdown>"; on a combo whose gifts ran
+  out "Bonus gifts have run out · Next gifts: <time> · <countdown>" when more
+  gifts are scheduled; the countdowns tick every second), a cart with a
   *Checkout* button, and the customer's orders (time, items, total, status,
   pay-by time, ready-around time, bonus gift while the order goes ahead,
   *Cancel* while awaiting payment or paid). Statuses: Awaiting payment, Paid,
@@ -312,7 +316,8 @@ python -m pytest -q
 | `tests/test_worker_postgres.py` | the worker's SQL: two workers never claim the same entry (`SKIP LOCKED`), results commit with the order and the stock, expiry and a failed refund | PostgreSQL running |
 | `tests/test_pickup.py` | the pickup steps one at a time, no cancelling once preparing, the staff queue with its gifts, `readyBy` | nothing |
 | `tests/test_waitlist.py` | waitlist rules (who may join, hand-over of returned units, holds that lapse or are left, claiming) and the use cases in memory | nothing |
-| `tests/test_waitlist_postgres.py` | a unit coming back while another customer orders the same item: the person waiting gets it, the buyer gets `SOLD_OUT`, stock never below 0 (5 rounds) | PostgreSQL running |
+| `tests/test_waitlist_postgres.py` | a unit coming back while another customer orders the same item: the person waiting gets it, the buyer gets `SOLD_OUT`, stock never below 0 (5 rounds); 8 concurrent joins by one customer make one open entry, and they can join again after leaving | PostgreSQL running |
+| `tests/test_bonus_releases.py` | scheduled bonus gifts: shown on the menu, released once when due, a past time means now; on PostgreSQL, three workers releasing while 10 orders take gifts: released once, the counts balance | PostgreSQL for the last test |
 | `tests/test_mockpay.py` | MockPay: one charge per idempotency key, lookup by key, each `X-Demo-*` header (decline, timeout still charges, unavailable, refund, slow lookups) | nothing |
 
 `test_service.py` and `test_worker_postgres.py` reset the database to the demo
@@ -392,8 +397,10 @@ line of defence in the database.
 ## Waitlist
 
 Only limited single items have a waitlist (a combo is sold out because one of
-its items is: wait for that item), and only while the item is sold out. Each
-customer joins at most once per item (`UNIQUE (item_id, user_id)`). When a
+its items is: wait for that item), and only while the item is sold out. A
+customer has at most one open entry (`WAITING` or `OFFERED`) per item, kept by
+a partial unique index (migration 005); after leaving, claiming or a lapsed
+hold they can join again. When a
 unit comes back (a cancel, a failed or expired payment), `return_stock()`
 gives it back to its batch and, **in the same transaction**, holds it for the
 first person waiting: the batch gives the unit up again, the entry becomes
@@ -452,6 +459,18 @@ to the next person waiting, or back on sale if nobody is.
   `CANCELLED`; `PAID` → `CANCELLED`; cancelled, expired or failed orders that
   still hold a charge → `REFUNDED`.
 
+## Scheduled bonus gifts
+
+Gifts have no batches of their own: staff add them, now or at a set time
+(`releaseAt`). A scheduled release is a row in `bonus_gift_releases`; every
+round the payment worker finds the due ones and, for each, in one
+transaction marks it released (`UPDATE ... WHERE released_at IS NULL`, so a
+second worker changes nothing) and adds its gifts with the same atomic
+`UPDATE bonus_gifts SET remaining = remaining + n` as a top-up. If the worker
+is late the gifts only appear later; they are never added twice. A combo's
+`nextRelease` is its next gift release, so a combo card never suggests that
+its gifts come back with its items' next batch.
+
 ## Logs
 
 Each process prints one JSON object per line:
@@ -467,6 +486,5 @@ processes. Passwords, tokens and the database URL are never logged.
 
 Order rules; combo suggestions; the backward-compatible `choices` field on
 combo lines; pickup numbers (staff match orders by the customer's username);
-a way for staff to mark an order needing attention as resolved; rejoining a
-waitlist after leaving or claiming; Docker Compose (the project runs with one
-documented command, `start.bat`).
+a way for staff to mark an order needing attention as resolved; Docker
+Compose (the project runs with one documented command, `start.bat`).

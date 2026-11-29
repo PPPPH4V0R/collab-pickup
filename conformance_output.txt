@@ -1,7 +1,7 @@
 Schemathesis v4.33.2
 ━━━━━━━━━━━━━━━━━━━━
 
- ✅  Loaded specification from http://127.0.0.1:8001/openapi.json (in 0.49s)
+ ✅  Loaded specification from http://127.0.0.1:8001/openapi.json (in 0.48s)
 
      Base URL:         http://127.0.0.1:8001/
      Specification:    Open API 3.1.0
@@ -12,24 +12,24 @@ Schemathesis v4.33.2
      Supports NULL byte in headers:                            ✘
      Accepts backslash and control characters in URL paths:    ✓
 
- ✅  Examples (in 0.71s)
+ ✅  Examples (in 0.69s)
 
      ✅  4 passed  ⏭  15 skipped
 
- ✅  Coverage (in 2.84s)
+ ✅  Coverage (in 2.76s)
 
      ✅ 19 passed
 
- ✅  Fuzzing (in 13.21s)
+ ✅  Fuzzing (in 12.54s)
 
      ✅ 19 passed
 
- ✅  Stateful (in 2.73s)
+ ✅  Stateful (in 3.05s)
 
-     Scenarios:    73
-     API Links:    9 covered / 27 selected / 27 total (27 inferred)
+     Scenarios:    61
+     API Links:    12 covered / 27 selected / 27 total (27 inferred)
 
-     ✅ 73 passed
+     ✅ 61 passed
 
 =================================== WARNINGS ===================================
 
@@ -47,15 +47,8 @@ Authentication failed: 7 operations returned only 401/403 responses
 
 💡 Ensure valid authentication credentials are set via `--auth` or `-H`
 
-Missing test data: 3 operations repeatedly returned 404 Not Found, preventing tests from reaching your API's core logic
+Missing test data: 1 operation repeatedly returned 404 Not Found, preventing tests from reaching your API's core logic
 
-No links point to this operation - POST /items appears to supply the data it needs:
-  - POST /items/{item_id}/waitlist
-
-💡 Add a link from POST /items, or supply the identifiers it returns in your config file
-
-No links point to these operations - POST /items/{item_id}/waitlist appears to supply the data they need (2 operations):
-  - DELETE /waitlist/{entry_id}
   - POST /waitlist/{entry_id}/claim
 
 💡 Add a link from POST /items/{item_id}/waitlist, or supply the identifiers it returns in your config file
@@ -81,12 +74,12 @@ Test Phases:
 
 Warnings:
   ⚠️ Authentication failed: 7 operations returned only 401/403 responses
-  ⚠️ Missing test data: 3 operations repeatedly returned 404 responses
+  ⚠️ Missing test data: 1 operation repeatedly returned 404 responses
   ⚠️ Schema validation mismatch: 2 operations mostly rejected generated data
 
 Test cases:
-  1403 generated, 1403 passed
+  1339 generated, 1339 passed
 
 Seed: 387
 
-============================= 3 warnings in 19.70s =============================
+============================= 3 warnings in 19.25s =============================

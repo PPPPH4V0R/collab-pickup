@@ -5,11 +5,11 @@ Demo data reset. API http://127.0.0.1:8001
 2. Bob joins the waitlist
   bob's entry     : WAITING
 3. Alice cancels a one-burger order
-  bob's entry     : OFFERED, held until 2026-11-29T07:49:11Z
+  bob's entry     : OFFERED, held until 2026-11-29T16:40:09Z
   burgers on sale : 0  (the unit went to bob, not back on sale)
   alice orders 1  : SOLD_OUT  (she cannot take bob's unit)
 4. Bob claims the held burger
-  bob's order     : PENDING_PAYMENT, CAD 14.00, ready by 2026-11-29T07:54:11Z
+  bob's order     : PENDING_PAYMENT, CAD 14.00, ready by 2026-11-29T16:45:10Z
   after payment   : PAID
   bob's entry     : CLAIMED
 5. Staff hand it over
