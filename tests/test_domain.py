@@ -4,7 +4,7 @@
 from datetime import datetime, timedelta, timezone
 import pytest
 from app.domain import (Batch, BonusStock, Item, Order, BatchNotAllowed, InvalidItem,
-                        InvalidTransition, NotACombo, OrderNotCancellable, PerOrderLimit,
+                        InvalidTransition, NotACombo, OrderNotAdvanceable, OrderNotCancellable, PerOrderLimit,
                         SoldOut, UnknownItem, available, charge_for, check_per_order_limits,
                         check_takes_bonus_gifts, give_back, new_batch, new_menu_item,
                         place_order, refund_for, units_needed,
@@ -274,6 +274,25 @@ def test_giving_up_without_an_answer_keeps_checking():
     entry.attempts = 5
     assert entry.give_up_charging(declined=False) is True
     assert (entry.status, entry.attempts) == ("PENDING", 0)
+
+
+def test_pickup_steps_go_one_at_a_time():
+    placed = order_in(PAID, "ch_1")
+    for expected in ("PREPARING", "READY", "PICKED_UP"):
+        placed.advance()
+        assert placed.status == expected
+
+
+def test_only_a_paid_order_on_its_way_can_advance():
+    for status in (PENDING_PAYMENT, FAILED, EXPIRED, CANCELLED, REFUNDED, "PICKED_UP"):
+        with pytest.raises(OrderNotAdvanceable):
+            order_in(status).advance()
+
+
+def test_no_cancelling_once_the_kitchen_has_started():
+    for status in ("PREPARING", "READY", "PICKED_UP"):
+        with pytest.raises(OrderNotCancellable):
+            order_in(status, "ch_1").cancel()
 
 
 def test_outbox_entries_use_one_key_per_order_and_kind():

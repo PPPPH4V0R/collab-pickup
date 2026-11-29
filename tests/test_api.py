@@ -193,6 +193,19 @@ def test_staff_see_orders_needing_attention():
     assert isinstance(response.json()["orders"], list)
 
 
+def test_customer_cannot_see_or_move_the_pickup_queue():
+    assert client.get("/staff/orders", headers=ALICE).status_code == 403
+    response = client.post("/staff/orders/ord_1/advance", headers=ALICE)
+    assert response.status_code == 403
+    assert_error_shape(response, "FORBIDDEN")
+
+
+def test_staff_advancing_an_unknown_order_gives_404():
+    response = client.post("/staff/orders/ord_missing/advance", headers=STAFF)
+    assert response.status_code == 404
+    assert_error_shape(response, "ORDER_NOT_FOUND")
+
+
 # ---------- correlation id ----------
 
 def test_every_response_carries_a_request_id():

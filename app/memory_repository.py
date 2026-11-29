@@ -6,7 +6,7 @@
 # as with a database row.
 import copy
 from datetime import datetime, timezone
-from app.domain import OUTBOX_PENDING, PENDING_PAYMENT
+from app.domain import IN_PROGRESS, OUTBOX_PENDING, PENDING_PAYMENT
 from app.repository import DuplicateRequest, Repository, UnitOfWork
 
 
@@ -53,6 +53,10 @@ class MemoryUnitOfWork(UnitOfWork):
 
     def find_user(self, username):
         return copy.deepcopy(self.data["users"].get(username))
+
+    def username_of(self, user_id):
+        return next((u["username"] for u in self.data["users"].values()
+                     if u["id"] == user_id), None)
 
     def add_user(self, user):
         if user["username"] in self.data["users"]:
@@ -149,6 +153,12 @@ class MemoryUnitOfWork(UnitOfWork):
     def overdue_order_ids(self, now):
         return sorted(o.id for o in self.data["orders"].values()
                       if o.status == PENDING_PAYMENT and o.payment_due_by <= now)
+
+    def orders_in_progress(self):
+        names = {u["id"]: u["username"] for u in self.data["users"].values()}
+        active = sorted((o for o in self.data["orders"].values() if o.status in IN_PROGRESS),
+                        key=lambda o: o.created_at)
+        return [(copy.deepcopy(o), names.get(o.user_id)) for o in active]
 
     def orders_needing_attention(self):
         names = {u["id"]: u["username"] for u in self.data["users"].values()}

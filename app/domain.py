@@ -12,13 +12,20 @@ from decimal import Decimal
 #   PENDING_PAYMENT -> CANCELLED the customer cancelled
 #   PAID            -> CANCELLED the customer cancelled; the money is refunded
 #   CANCELLED / EXPIRED / FAILED that still hold a charge -> REFUNDED
+# Then staff take a paid order through the kitchen, one step at a time:
+#   PAID -> PREPARING -> READY -> PICKED_UP
 PENDING_PAYMENT = "PENDING_PAYMENT"
 PAID = "PAID"
 FAILED = "FAILED"
 EXPIRED = "EXPIRED"
 CANCELLED = "CANCELLED"
 REFUNDED = "REFUNDED"
+PREPARING = "PREPARING"
+READY = "READY"
+PICKED_UP = "PICKED_UP"
 ENDED_UNPAID = (CANCELLED, EXPIRED, FAILED)   # the order will not go ahead
+NEXT_PICKUP_STEP = {PAID: PREPARING, PREPARING: READY, READY: PICKED_UP}
+IN_PROGRESS = tuple(NEXT_PICKUP_STEP)         # paid and not picked up yet: on the staff queue
 
 # Outbox entries: calls to the payment provider that we owe.
 CHARGE = "CHARGE"
@@ -70,6 +77,11 @@ class ItemNotFound(DomainError):
 class OrderNotCancellable(DomainError):
     code = "ORDER_NOT_CANCELLABLE"
     message = "Only an order that is awaiting payment or paid can be cancelled."
+
+
+class OrderNotAdvanceable(DomainError):
+    code = "ORDER_NOT_ADVANCEABLE"
+    message = "This order has no next pickup step (it is not paid, or already picked up)."
 
 
 class BatchNotAllowed(DomainError):
@@ -181,13 +193,22 @@ class Order:
         """Move the order to CANCELLED. Returns True when its units and bonus
         gifts must be given back, False when it was already cancelled
         (cancelling twice is not an error, and gives nothing back twice).
-        A paid order can be cancelled too; owes_refund is then True."""
+        A paid order can be cancelled too; owes_refund is then True. Once
+        the kitchen has started (PREPARING or later) it cannot."""
         if self.status == CANCELLED:
             return False
         if self.status not in (PENDING_PAYMENT, PAID):
             raise OrderNotCancellable(orderId=self.id, status=self.status)
         self.status = CANCELLED
         return True
+
+    def advance(self):
+        """Staff move a paid order one pickup step on:
+        PAID -> PREPARING -> READY -> PICKED_UP. No skipping, no going back."""
+        next_status = NEXT_PICKUP_STEP.get(self.status)
+        if next_status is None:
+            raise OrderNotAdvanceable(orderId=self.id, status=self.status)
+        self.status = next_status
 
     def mark_paid(self, charge_id):
         """The provider took the money. A waiting order becomes PAID. If the

@@ -145,6 +145,9 @@ function orderErrorText(data) {
 const STATUS = {
   PENDING_PAYMENT: { label: "Awaiting payment", pill: "warn" },
   PAID: { label: "Paid", pill: "ok" },
+  PREPARING: { label: "Preparing", pill: "warn" },
+  READY: { label: "Ready for pickup", pill: "ok" },
+  PICKED_UP: { label: "Picked up", pill: "" },
   FAILED: { label: "Payment failed", pill: "err" },
   EXPIRED: { label: "Expired", pill: "" },
   CANCELLED: { label: "Cancelled", pill: "" },
@@ -159,11 +162,15 @@ async function loadOrders() {
   document.getElementById("orders").innerHTML = orders.length === 0
     ? `<div class="card empty">No orders yet.</div>`
     : orders.map(orderCard).join("");
+  const ready = document.getElementById("ready");
+  if (orders.some(o => o.status === "READY")) showAlert(ready, "ok", "Your order is ready for pickup.");
+  else hideAlert(ready);
 }
 
-// Payment and refunds happen in the background, so order statuses change
-// on their own. Look again every few seconds while an order awaits payment,
-// and for a minute after placing or cancelling one.
+// Payment, refunds and the kitchen move orders on their own. Look again
+// every few seconds while an order is still on its way, and for a minute
+// after placing or cancelling one.
+const ON_ITS_WAY = ["PENDING_PAYMENT", "PAID", "PREPARING", "READY"];
 let watchUntil = 0;
 
 function watchOrders() {
@@ -171,7 +178,7 @@ function watchOrders() {
 }
 
 setInterval(async () => {
-  const waiting = orders.some(o => o.status === "PENDING_PAYMENT");
+  const waiting = orders.some(o => ON_ITS_WAY.includes(o.status));
   if (document.hidden || (!waiting && Date.now() > watchUntil)) return;
   const before = orders.map(o => o.status).join();
   await loadOrders();
@@ -182,8 +189,9 @@ function orderCard(o) {
   const pending = o.status === "PENDING_PAYMENT";
   const cancellable = pending || o.status === "PAID";
   const status = STATUS[o.status] || { label: o.status, pill: "" };
-  // An order that has ended gave its gifts back: show them only while it goes ahead.
-  const gift = !cancellable || o.bonus.length === 0 ? ""
+  // An order that will not go ahead gave its gifts back: show them only otherwise.
+  const goesAhead = ON_ITS_WAY.includes(o.status) || o.status === "PICKED_UP";
+  const gift = !goesAhead || o.bonus.length === 0 ? ""
     : o.bonus.every(b => b.included) ? "Included"
     : o.bonus.some(b => b.included) ? "Partly included" : "Ran out";
   return `

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Collab Pickup API",
-    "description": "\nPickup ordering for limited collab items, combos and bonus gifts.\n\nEvery error has the shape `{\"error\": {\"code\", \"message\", \"details\"}}`.\n\n| Code | Status | Meaning | Retry? | What the client should do |\n|---|---|---|---|---|\n| `VALIDATION_ERROR` | 400 | The request does not match the schema (bad JSON, missing field or header, qty out of range) | No | Fix the request |\n| `UNAUTHENTICATED` | 401 | No bearer token | After login | Log in, then send it with the token |\n| `INVALID_TOKEN` | 401 | Token forged, tampered, expired, or for another audience | After login | Log in again for a new token |\n| `INVALID_CREDENTIALS` | 401 | Wrong username or password | No | Ask the user again |\n| `FORBIDDEN` | 403 | Your role may not do this | No | Use an account with the right role |\n| `ORDER_NOT_FOUND` | 404 | No such order among yours | No | Check the order id |\n| `ITEM_NOT_FOUND` | 404 | No such item | No | Check the item id |\n| `HTTP_ERROR` | 404/405 | Unknown URL or wrong method | No | Check the URL and method |\n| `SOLD_OUT` | 409 | Not enough units on sale now | No, not with the same key (it replays SOLD_OUT) | Order later with a NEW Idempotency-Key, e.g. when a batch opens |\n| `ORDER_NOT_CANCELLABLE` | 409 | The order has already failed, expired or been refunded | No | Nothing to do |\n| `USERNAME_TAKEN` | 409 | Someone already registered this username | No | Register with another username |\n| `ITEM_ID_TAKEN` | 409 | A menu item with this id already exists | No | Choose another id |\n| `PER_ORDER_LIMIT` | 422 | More units of an item than one order may take | No | Lower the quantity and use a NEW key |\n| `UNKNOWN_ITEM` | 422 | An order line names an item not on the menu | No | Fix the line and use a NEW key |\n| `IDEMPOTENCY_KEY_REUSED` | 422 | This key was already used with a different request | No | Use a NEW key for a new request |\n| `BATCH_NOT_ALLOWED` | 422 | Batches only exist for limited single items | No | Pick a limited single item |\n| `INVALID_ITEM` | 422 | The new item breaks a menu rule; `details.reason` says which | No | Fix the item as the reason says |\n| `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |\n| `INTERNAL_ERROR` | 500 | Unexpected failure on our side | Yes, with the SAME Idempotency-Key | Retry later: an order is saved together with its key, so the retry either replays it or places it once |\n\n`POST /orders` needs an `Idempotency-Key`. Resending the same key with the same body\nreturns the original answer with the header `Idempotency-Replayed: true`.\nGET requests and `POST /orders/{id}/cancel` can always be retried safely.\n\nA new order is `PENDING_PAYMENT`; payment happens in the background, and the order then\nbecomes `PAID`, `FAILED` (declined) or `EXPIRED` (unpaid after `paymentDueBy`). A cancelled\norder is `CANCELLED`; if it had been paid it becomes `REFUNDED` once the money is back.\n\nEvery response carries an `X-Request-ID` header. Send your own (letters, digits, `-`, `_`,\nat most 64) to find your request in our logs; otherwise one is made for you.\n",
+    "description": "\nPickup ordering for limited collab items, combos and bonus gifts.\n\nEvery error has the shape `{\"error\": {\"code\", \"message\", \"details\"}}`.\n\n| Code | Status | Meaning | Retry? | What the client should do |\n|---|---|---|---|---|\n| `VALIDATION_ERROR` | 400 | The request does not match the schema (bad JSON, missing field or header, qty out of range) | No | Fix the request |\n| `UNAUTHENTICATED` | 401 | No bearer token | After login | Log in, then send it with the token |\n| `INVALID_TOKEN` | 401 | Token forged, tampered, expired, or for another audience | After login | Log in again for a new token |\n| `INVALID_CREDENTIALS` | 401 | Wrong username or password | No | Ask the user again |\n| `FORBIDDEN` | 403 | Your role may not do this | No | Use an account with the right role |\n| `ORDER_NOT_FOUND` | 404 | No such order among yours | No | Check the order id |\n| `ITEM_NOT_FOUND` | 404 | No such item | No | Check the item id |\n| `HTTP_ERROR` | 404/405 | Unknown URL or wrong method | No | Check the URL and method |\n| `SOLD_OUT` | 409 | Not enough units on sale now | No, not with the same key (it replays SOLD_OUT) | Order later with a NEW Idempotency-Key, e.g. when a batch opens |\n| `ORDER_NOT_CANCELLABLE` | 409 | The order is being prepared or has already ended | No | Nothing to do |\n| `ORDER_NOT_ADVANCEABLE` | 409 | Staff: the order has no next pickup step (not paid, or already picked up) | No | Refresh the order queue |\n| `USERNAME_TAKEN` | 409 | Someone already registered this username | No | Register with another username |\n| `ITEM_ID_TAKEN` | 409 | A menu item with this id already exists | No | Choose another id |\n| `PER_ORDER_LIMIT` | 422 | More units of an item than one order may take | No | Lower the quantity and use a NEW key |\n| `UNKNOWN_ITEM` | 422 | An order line names an item not on the menu | No | Fix the line and use a NEW key |\n| `IDEMPOTENCY_KEY_REUSED` | 422 | This key was already used with a different request | No | Use a NEW key for a new request |\n| `BATCH_NOT_ALLOWED` | 422 | Batches only exist for limited single items | No | Pick a limited single item |\n| `INVALID_ITEM` | 422 | The new item breaks a menu rule; `details.reason` says which | No | Fix the item as the reason says |\n| `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |\n| `INTERNAL_ERROR` | 500 | Unexpected failure on our side | Yes, with the SAME Idempotency-Key | Retry later: an order is saved together with its key, so the retry either replays it or places it once |\n\n`POST /orders` needs an `Idempotency-Key`. Resending the same key with the same body\nreturns the original answer with the header `Idempotency-Replayed: true`.\nGET requests and `POST /orders/{id}/cancel` can always be retried safely.\n\nA new order is `PENDING_PAYMENT`; payment happens in the background, and the order then\nbecomes `PAID`, `FAILED` (declined) or `EXPIRED` (unpaid after `paymentDueBy`). A cancelled\norder is `CANCELLED`; if it had been paid it becomes `REFUNDED` once the money is back.\nStaff then move a paid order through `PREPARING`, `READY` and `PICKED_UP`, one step at a\ntime; from `PREPARING` on it can no longer be cancelled.\n\nEvery response carries an `X-Request-ID` header. Send your own (letters, digits, `-`, `_`,\nat most 64) to find your request in our logs; otherwise one is made for you.\n",
     "version": "0.1.0"
   },
   "paths": {
@@ -399,7 +399,7 @@
           "orders"
         ],
         "summary": "Cancel Order",
-        "description": "Cancel your own order while it is awaiting payment or paid; its units\nand bonus gifts go back to stock, and a paid order is refunded.\nCancelling an already cancelled order returns it unchanged.",
+        "description": "Cancel your own order while it is awaiting payment or paid (not once\nit is being prepared); its units and bonus gifts go back to stock, and a\npaid order is refunded.\nCancelling an already cancelled order returns it unchanged.",
         "operationId": "cancel_order_orders__order_id__cancel_post",
         "security": [
           {
@@ -686,6 +686,162 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/staff/orders": {
+      "get": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Orders In Progress",
+        "description": "The pickup queue: paid orders not picked up yet, oldest first.",
+        "operationId": "orders_in_progress_staff_orders_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffOrderListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/staff/orders/{order_id}/advance": {
+      "post": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Advance Order",
+        "description": "Move a paid order one pickup step on: PAID -> PREPARING -> READY -> PICKED_UP.",
+        "operationId": "advance_order_staff_orders__order_id__advance_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Order Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffOrder"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/staff/orders-needing-attention": {
@@ -1471,7 +1627,7 @@
           "status": {
             "type": "string",
             "title": "Status",
-            "description": "PENDING_PAYMENT, PAID, FAILED, EXPIRED, CANCELLED or REFUNDED",
+            "description": "PENDING_PAYMENT, PAID, PREPARING, READY, PICKED_UP, FAILED, EXPIRED, CANCELLED or REFUNDED",
             "examples": [
               "PENDING_PAYMENT"
             ]
@@ -1576,6 +1732,104 @@
         ],
         "title": "RegisterRequest",
         "description": "There is no role field: registration always creates a customer."
+      },
+      "StaffOrder": {
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "title": "Orderid",
+            "examples": [
+              "ord_81f2c09a3b7d4e15"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "PENDING_PAYMENT, PAID, PREPARING, READY, PICKED_UP, FAILED, EXPIRED, CANCELLED or REFUNDED",
+            "examples": [
+              "PENDING_PAYMENT"
+            ]
+          },
+          "total": {
+            "type": "string",
+            "title": "Total",
+            "examples": [
+              "24.50"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "examples": [
+              "CAD"
+            ]
+          },
+          "paymentDueBy": {
+            "type": "string",
+            "title": "Paymentdueby"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/OrderLineOut"
+            },
+            "type": "array",
+            "title": "Lines"
+          },
+          "claimedUnits": {
+            "items": {
+              "$ref": "#/components/schemas/ClaimedUnit"
+            },
+            "type": "array",
+            "title": "Claimedunits"
+          },
+          "bonus": {
+            "items": {
+              "$ref": "#/components/schemas/BonusResult"
+            },
+            "type": "array",
+            "title": "Bonus"
+          },
+          "customer": {
+            "type": "string",
+            "title": "Customer",
+            "description": "The customer's username."
+          }
+        },
+        "type": "object",
+        "required": [
+          "orderId",
+          "status",
+          "total",
+          "currency",
+          "paymentDueBy",
+          "createdAt",
+          "lines",
+          "claimedUnits",
+          "bonus",
+          "customer"
+        ],
+        "title": "StaffOrder",
+        "description": "An order as the kitchen sees it: who picks it up, and (in bonus)\nwhich combos come with a gift to hand over."
+      },
+      "StaffOrderListResponse": {
+        "properties": {
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/StaffOrder"
+            },
+            "type": "array",
+            "title": "Orders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "orders"
+        ],
+        "title": "StaffOrderListResponse"
       },
       "TokenResponse": {
         "properties": {

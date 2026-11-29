@@ -20,6 +20,7 @@ STATUS = {
     "ITEM_NOT_FOUND": 404,
     "SOLD_OUT": 409,
     "ORDER_NOT_CANCELLABLE": 409,
+    "ORDER_NOT_ADVANCEABLE": 409,
     "USERNAME_TAKEN": 409,
     "ITEM_ID_TAKEN": 409,
     "PER_ORDER_LIMIT": 422,
@@ -103,8 +104,9 @@ def get_order(order_id: str = Path(pattern=schemas.ID_PATTERN),
              responses=errors(401, 403, 404, 409), tags=["orders"])
 def cancel_order(order_id: str = Path(pattern=schemas.ID_PATTERN),
                  user: User = Depends(require_role("customer"))):
-    """Cancel your own order while it is awaiting payment or paid; its units
-    and bonus gifts go back to stock, and a paid order is refunded.
+    """Cancel your own order while it is awaiting payment or paid (not once
+    it is being prepared); its units and bonus gifts go back to stock, and a
+    paid order is refunded.
     Cancelling an already cancelled order returns it unchanged."""
     return service.cancel_order(user.id, order_id)
 
@@ -128,6 +130,21 @@ def add_menu_item(body: schemas.NewItemRequest, user: User = Depends(require_rol
     components = [c.model_dump() for c in body.components] if body.components else None
     return service.add_menu_item(body.id, body.name, body.kind, body.price, body.limited,
                                  body.perOrderLimit, components, body.bonusGifts)
+
+
+@router.get("/staff/orders", response_model=schemas.StaffOrderListResponse,
+            responses=errors(401, 403), tags=["staff"])
+def orders_in_progress(user: User = Depends(require_role("staff"))):
+    """The pickup queue: paid orders not picked up yet, oldest first."""
+    return service.orders_in_progress()
+
+
+@router.post("/staff/orders/{order_id}/advance", response_model=schemas.StaffOrder,
+             responses=errors(400, 401, 403, 404, 409), tags=["staff"])
+def advance_order(order_id: str = Path(pattern=schemas.ID_PATTERN),
+                  user: User = Depends(require_role("staff"))):
+    """Move a paid order one pickup step on: PAID -> PREPARING -> READY -> PICKED_UP."""
+    return service.advance_order(order_id)
 
 
 @router.get("/staff/orders-needing-attention", response_model=schemas.AttentionListResponse,

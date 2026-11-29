@@ -50,6 +50,10 @@ class UnitOfWork(ABC):
         """{"id", "username", "password_hash", "role"} or None."""
 
     @abstractmethod
+    def username_of(self, user_id):
+        """The username of this user id, or None."""
+
+    @abstractmethod
     def add_user(self, user):
         """Insert the user; returns False (and inserts nothing) if the
         username is already taken, also by a concurrent transaction."""
@@ -141,6 +145,10 @@ class UnitOfWork(ABC):
     @abstractmethod
     def overdue_order_ids(self, now):
         """Ids of orders still awaiting payment after their payment window."""
+
+    @abstractmethod
+    def orders_in_progress(self):
+        """[(Order, username)] for paid orders not picked up yet, oldest first."""
 
     @abstractmethod
     def orders_needing_attention(self):

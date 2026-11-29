@@ -210,6 +210,24 @@ class OrderService:
             uow.add_bonus_gifts(item_id, quantity)
             return self._menu_entry_now(uow, item_id)
 
+    def orders_in_progress(self):
+        """The staff queue: paid orders not picked up yet, oldest first."""
+        with self.repo.unit_of_work() as uow:
+            active = uow.orders_in_progress()
+        return {"orders": [self._staff_order_dto(o, username) for o, username in active]}
+
+    def advance_order(self, order_id):
+        """Staff move an order one pickup step on."""
+        with self.repo.unit_of_work() as uow:
+            order = uow.lock_order(order_id)          # a cancel cannot slip in between
+            if order is None:
+                raise domain.OrderNotFound(orderId=order_id)
+            order.advance()
+            uow.save_order(order)
+            username = uow.username_of(order.user_id)
+        log("order.advanced", order_id=order_id, status=order.status)
+        return self._staff_order_dto(order, username)
+
     def orders_needing_attention(self):
         """Refunds that failed for good, and payments we could not confirm
         either way: a person checks these with the provider."""
@@ -247,6 +265,9 @@ class OrderService:
             entry["bonusRemaining"] = gift.remaining if gift else 0
             entry["bonusAvailable"] = gift is not None and gift.remaining > 0
         return entry
+
+    def _staff_order_dto(self, order, username):
+        return {**self._order_dto(order), "customer": username}
 
     def _order_dto(self, order):
         return {

@@ -55,6 +55,10 @@ class PostgresUnitOfWork(UnitOfWork):
         return self._run("SELECT id, username, password_hash, role FROM users"
                          " WHERE username = :u", {"u": username}).mappings().first()
 
+    def username_of(self, user_id):
+        return self._run("SELECT username FROM users WHERE id = :id",
+                         {"id": user_id}).scalar()
+
     def add_user(self, user):
         # Same idea as the idempotency record: the UNIQUE constraint on
         # username decides. If a concurrent sign-up inserted the same name,
@@ -256,6 +260,12 @@ class PostgresUnitOfWork(UnitOfWork):
         return list(self._run("SELECT id FROM orders WHERE status = 'PENDING_PAYMENT'"
                               " AND payment_due_by <= :now ORDER BY id",
                               {"now": now}).scalars())
+
+    def orders_in_progress(self):
+        rows = self._run("SELECT o.*, u.username FROM orders o JOIN users u ON u.id = o.user_id"
+                         " WHERE o.status IN ('PAID', 'PREPARING', 'READY')"
+                         " ORDER BY o.created_at").mappings().all()
+        return [(self._to_order(r), r["username"]) for r in rows]
 
     def orders_needing_attention(self):
         rows = self._run("SELECT o.*, u.username FROM orders o JOIN users u ON u.id = o.user_id"

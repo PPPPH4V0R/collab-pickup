@@ -47,7 +47,50 @@ function fillSelect(selectOrId, items) {
 document.getElementById("refresh").addEventListener("click", () => {
   loadInventory();
   loadAttention();
+  loadQueue();
 });
+
+// ---------- the pickup queue: paid orders, one step at a time ----------
+
+const QUEUE_STEP = {
+  PAID: { label: "Paid", pill: "ok", next: "Start preparing" },
+  PREPARING: { label: "Preparing", pill: "warn", next: "Ready for pickup" },
+  READY: { label: "Ready", pill: "brand", next: "Picked up" },
+};
+
+async function loadQueue() {
+  const r = await api("GET", "/staff/orders");
+  const orders = r.data.orders;
+  document.getElementById("queue").innerHTML = orders.length === 0
+    ? `<tr><td colspan="6" class="empty">No orders to prepare.</td></tr>`
+    : orders.map(o => {
+        const step = QUEUE_STEP[o.status];
+        const gifts = o.bonus.filter(b => b.included).length;
+        return `
+      <tr>
+        <td>${esc(formatTime(o.createdAt))}</td>
+        <td>${esc(o.customer)}</td>
+        <td>${o.lines.map(l => `${l.qty} × ${esc(itemName(l.itemId))}`).join("<br>")}</td>
+        <td>${gifts ? `<span class="pill brand">Give ${gifts} bonus gift${gifts > 1 ? "s" : ""}</span>` : "—"}</td>
+        <td><span class="pill ${step.pill}">${step.label}</span></td>
+        <td><button class="small" data-advance="${esc(o.orderId)}">${step.next}</button></td>
+      </tr>`;
+      }).join("");
+}
+
+document.getElementById("queue").addEventListener("click", async event => {
+  const button = event.target.closest("button[data-advance]");
+  if (!button) return;
+  button.disabled = true;
+  const r = await api("POST", `/staff/orders/${button.dataset.advance}/advance`);
+  if (!r.ok) showAlert(resultBox, "err", errorText(r.data));
+  await loadQueue();
+});
+
+// New paid orders arrive on their own: look again every few seconds.
+setInterval(() => {
+  if (!document.hidden) loadQueue();
+}, 5000);
 
 // ---------- orders needing attention: refunds that failed, payments not confirmed ----------
 
@@ -192,6 +235,9 @@ document.getElementById("combo-form").addEventListener("submit", async event => 
 
 if (requireRole("staff", "/staff/login")) {
   setReleaseToNow();
-  loadInventory().then(addComponentRow);
+  loadInventory().then(() => {
+    addComponentRow();
+    loadQueue();                 // after the menu, so item names are known
+  });
   loadAttention();
 }

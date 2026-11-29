@@ -104,7 +104,8 @@ class BonusResult(BaseModel):
 class OrderResponse(BaseModel):
     orderId: str = Field(examples=["ord_81f2c09a3b7d4e15"])
     status: str = Field(examples=["PENDING_PAYMENT"],
-                        description="PENDING_PAYMENT, PAID, FAILED, EXPIRED, CANCELLED or REFUNDED")
+                        description="PENDING_PAYMENT, PAID, PREPARING, READY, PICKED_UP, "
+                                    "FAILED, EXPIRED, CANCELLED or REFUNDED")
     total: str = Field(examples=["24.50"])
     currency: str = Field(examples=["CAD"])
     paymentDueBy: str
@@ -116,6 +117,16 @@ class OrderResponse(BaseModel):
 
 class OrderListResponse(BaseModel):
     orders: list[OrderResponse]
+
+
+class StaffOrder(OrderResponse):
+    """An order as the kitchen sees it: who picks it up, and (in bonus)
+    which combos come with a gift to hand over."""
+    customer: str = Field(description="The customer's username.")
+
+
+class StaffOrderListResponse(BaseModel):
+    orders: list[StaffOrder]
 
 
 # ---------- staff ----------
