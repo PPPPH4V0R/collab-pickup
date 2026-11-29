@@ -70,6 +70,10 @@ class UnitOfWork(ABC):
         release_at, id. lock=True: rivals wait until we commit."""
 
     @abstractmethod
+    def load_upcoming_batches(self, item_ids):
+        """Batches of these items not on sale yet, earliest first (no lock)."""
+
+    @abstractmethod
     def lock_batches(self, batch_ids):
         """These batches, locked, in the same order: {batch_id: Batch}."""
 

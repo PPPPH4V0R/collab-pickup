@@ -6,7 +6,7 @@ import pytest
 from app.domain import (Batch, BonusStock, Item, Order, BatchNotAllowed, InvalidItem,
                         InvalidTransition, NotACombo, OrderNotAdvanceable, OrderNotCancellable, PerOrderLimit,
                         SoldOut, UnknownItem, available, charge_for, check_per_order_limits,
-                        check_takes_bonus_gifts, give_back, new_batch, new_menu_item,
+                        check_takes_bonus_gifts, give_back, new_batch, new_menu_item, next_release,
                         place_order, refund_for, units_needed,
                         PENDING_PAYMENT, PAID, FAILED, EXPIRED, CANCELLED, REFUNDED)
 
@@ -395,3 +395,36 @@ def test_only_combos_take_bonus_gifts():
     check_takes_bonus_gifts(ITEMS["set"])
     with pytest.raises(NotACombo):
         check_takes_bonus_gifts(ITEMS["burger"])
+
+
+# ---------- when the next batch opens ----------
+
+LATER, MUCH_LATER = NOW + timedelta(hours=2), NOW + timedelta(days=1)
+
+
+def test_single_item_shows_its_earliest_upcoming_batch():
+    upcoming = [Batch("b3", "burger", MUCH_LATER, 5, 5), Batch("b2", "burger", LATER, 5, 5)]
+    assert next_release(ITEMS["burger"], ITEMS, [], upcoming) == LATER
+
+
+def test_unlimited_item_or_no_upcoming_batch_has_no_next_release():
+    assert next_release(ITEMS["fries"], ITEMS, [], []) is None
+    assert next_release(ITEMS["burger"], ITEMS, [], []) is None
+
+
+def test_sold_out_combo_comes_back_when_its_missing_part_does():
+    on_sale = [Batch("s1", "soda", NOW, 10, 10)]              # burgers ran out
+    upcoming = [Batch("b2", "burger", MUCH_LATER, 5, 5), Batch("s2", "soda", LATER, 5, 5)]
+    assert next_release(ITEMS["set"], ITEMS, on_sale, upcoming) == MUCH_LATER
+
+
+def test_sold_out_combo_with_no_batch_coming_for_its_missing_part():
+    on_sale = [Batch("b1", "burger", NOW, 10, 10)]            # sodas ran out, none coming
+    upcoming = [Batch("b2", "burger", LATER, 5, 5)]
+    assert next_release(ITEMS["set"], ITEMS, on_sale, upcoming) is None
+
+
+def test_combo_on_sale_shows_the_earliest_batch_of_any_part():
+    on_sale = [Batch("b1", "burger", NOW, 10, 10), Batch("s1", "soda", NOW, 10, 10)]
+    upcoming = [Batch("b2", "burger", MUCH_LATER, 5, 5), Batch("s2", "soda", LATER, 5, 5)]
+    assert next_release(ITEMS["set"], ITEMS, on_sale, upcoming) == LATER

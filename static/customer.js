@@ -19,18 +19,46 @@ async function loadMenu() {
   renderCart();
 }
 
+// "Next batch: 2:00 p.m. · 01:23:45"; the countdown ticks every second.
+function nextBatchText(item) {
+  if (!item.nextRelease) return "";
+  return `<div class="next-batch">Next batch: ${esc(formatWhen(item.nextRelease))} · ` +
+         `<span class="countdown" data-until="${esc(item.nextRelease)}">` +
+         `${countdownText(item.nextRelease)}</span></div>`;
+}
+
 function stockText(item) {
   if (item.available === null) return "";
   if (item.available === 0) return `<span class="pill">Sold out</span>`;
   return `<span class="pill ${item.available <= 3 ? "warn" : "ok"}">${item.available} left</span>`;
 }
 
+// A single item that is sold out shows when the next batch opens.
+function singleNextBatch(item) {
+  return item.kind === "single" && item.available === 0 ? nextBatchText(item) : "";
+}
+
+// A combo shows its gift; where the gift has run out, or the combo itself
+// is sold out, it also shows when its items' next batch opens.
 function giftText(item) {
   if (item.kind !== "combo") return "";
-  return item.bonusAvailable
-    ? `<div class="gift ok">Comes with a bonus gift</div>`
-    : `<div class="gift out">Bonus gifts have run out</div>`;
+  const soldOut = item.available === 0;
+  if (item.bonusAvailable && !soldOut) return `<div class="gift ok">Comes with a bonus gift</div>`;
+  const gift = item.bonusAvailable ? "" : `<div class="gift out">Bonus gifts have run out</div>`;
+  return gift + nextBatchText(item);
 }
+
+let reloading = false;
+setInterval(async () => {
+  const counters = [...document.querySelectorAll(".countdown")];
+  counters.forEach(c => c.textContent = countdownText(c.dataset.until));
+  // A batch just opened: fetch the menu again to show the new stock.
+  if (!reloading && counters.some(c => new Date(c.dataset.until) <= Date.now())) {
+    reloading = true;
+    await loadMenu();
+    reloading = false;
+  }
+}, 1000);
 
 function renderMenu() {
   document.getElementById("menu").innerHTML = menu.map(item => {
@@ -44,6 +72,7 @@ function renderMenu() {
           <span class="price">$${esc(item.price)}</span>
         </div>
         <div class="row">${stockText(item)}</div>
+        ${singleNextBatch(item)}
         ${parts ? `<div class="facts">${parts}</div>` : ""}
         ${giftText(item)}
         <div class="stepper">

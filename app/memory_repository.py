@@ -77,6 +77,14 @@ class MemoryUnitOfWork(UnitOfWork):
         batches.sort(key=lambda b: (b.item_id, b.release_at, b.id))
         return copy.deepcopy(batches)
 
+    def load_upcoming_batches(self, item_ids):
+        now = datetime.now(timezone.utc)
+        wanted = set(item_ids)
+        batches = [b for b in self.data["batches"].values()
+                   if b.item_id in wanted and b.release_at > now]
+        batches.sort(key=lambda b: (b.item_id, b.release_at, b.id))
+        return copy.deepcopy(batches)
+
     def lock_batches(self, batch_ids):
         return {i: copy.deepcopy(self.data["batches"][i]) for i in batch_ids}
 

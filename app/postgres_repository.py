@@ -94,6 +94,13 @@ class PostgresUnitOfWork(UnitOfWork):
             sql += " FOR UPDATE"
         return [Batch(**r) for r in self._run(sql, {"ids": list(item_ids)}).mappings()]
 
+    def load_upcoming_batches(self, item_ids):
+        rows = self._run("SELECT id, item_id, release_at, quantity, remaining FROM batches"
+                         " WHERE item_id = ANY(:ids) AND release_at > now()"
+                         " ORDER BY item_id, release_at, id",
+                         {"ids": list(item_ids)}).mappings()
+        return [Batch(**r) for r in rows]
+
     def lock_batches(self, batch_ids):
         """Lock specific batches (used by cancel), in the same order as above.
         Returns {batch_id: Batch}."""

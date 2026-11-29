@@ -3,7 +3,7 @@
 # tests ERASE whatever is in that database.
 # Run from the project root: python -m pytest -q tests/test_service.py
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import text
 from app import domain
@@ -170,3 +170,12 @@ def test_cancelling_an_unpaid_order_queues_no_refund(service):
     order_id = service.place_order("u-alice", "k1", HERO_SET).value["orderId"]
     service.cancel_order("u-alice", order_id)
     assert [e["kind"] for e in outbox()] == ["CHARGE"]
+
+
+def test_menu_shows_when_the_next_batch_opens(service):
+    menu = {i["id"]: i for i in service.get_menu()["items"]}
+    tomorrow = datetime.fromisoformat(menu["burger-hero"]["nextRelease"])
+    assert timedelta(hours=23) < tomorrow - datetime.now(timezone.utc) < timedelta(hours=25)
+    assert menu["combo-hero-set"]["nextRelease"] == menu["burger-hero"]["nextRelease"]
+    assert menu["drink-blue-soda"]["nextRelease"] is None       # no soda batch coming
+    assert menu["fries"]["nextRelease"] is None                 # unlimited

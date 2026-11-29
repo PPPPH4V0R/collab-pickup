@@ -66,8 +66,9 @@ class OrderService:
         with self.repo.unit_of_work() as uow:
             items = uow.load_items()
             batches = uow.load_released_batches(items.keys(), lock=False)
+            upcoming = uow.load_upcoming_batches(items.keys())
             gifts = uow.load_bonus_stock(items.keys(), lock=False)
-        return {"items": [self._menu_entry(item, items, batches, gifts)
+        return {"items": [self._menu_entry(item, items, batches, gifts, upcoming)
                           for item in items.values()],
                 "readyIfOrderedNow": _iso(domain.ready_estimate(datetime.now(timezone.utc)))}
 
@@ -242,8 +243,9 @@ class OrderService:
     def _menu_entry_now(self, uow, item_id):
         items = uow.load_items()
         batches = uow.load_released_batches(items.keys(), lock=False)
+        upcoming = uow.load_upcoming_batches(items.keys())
         gifts = uow.load_bonus_stock([item_id], lock=False)
-        return self._menu_entry(items[item_id], items, batches, gifts)
+        return self._menu_entry(items[item_id], items, batches, gifts, upcoming)
 
     # ---------- ids and DTOs: the shapes the contract promises ----------
 
@@ -256,10 +258,12 @@ class OrderService:
     def _new_batch_id(self):
         return f"b-{secrets.token_hex(4)}"
 
-    def _menu_entry(self, item, items, batches, gifts):
+    def _menu_entry(self, item, items, batches, gifts, upcoming):
+        next_batch = domain.next_release(item, items, batches, upcoming)
         entry = {"id": item.id, "name": item.name, "kind": item.kind,
                  "price": _money(item.price), "perOrderLimit": item.per_order_limit,
-                 "available": domain.available(item, items, batches)}
+                 "available": domain.available(item, items, batches),
+                 "nextRelease": _iso(next_batch) if next_batch else None}
         if item.is_combo:
             gift = gifts.get(item.id)
             entry["components"] = [{"itemId": i, "qty": q} for i, q in item.components.items()]

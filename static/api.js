@@ -89,6 +89,24 @@ function errorText(data) {
   return (data.error && data.error.message) || "Something went wrong. Please try again.";
 }
 
+// A time that may be today or another day: "3:25 p.m." or "Nov 30, 2:00 p.m.".
+function formatWhen(iso) {
+  const when = new Date(iso);
+  if (when.toDateString() === new Date().toDateString()) return formatClock(iso);
+  return when.toLocaleString("en-CA", { month: "short", day: "numeric",
+                                        hour: "numeric", minute: "2-digit" });
+}
+
+// Time left until iso, e.g. "01:23:45" or "1d 02:03:04".
+function countdownText(iso) {
+  let s = Math.max(0, Math.floor((new Date(iso) - Date.now()) / 1000));
+  const days = Math.floor(s / 86400);
+  s %= 86400;
+  const clock = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60]
+    .map(n => String(n).padStart(2, "0")).join(":");
+  return days ? `${days}d ${clock}` : clock;
+}
+
 // Just the time of day, e.g. "3:25 p.m." (for times later today).
 function formatClock(iso) {
   return new Date(iso).toLocaleTimeString("en-CA", { timeStyle: "short" });

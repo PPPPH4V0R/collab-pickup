@@ -1389,6 +1389,18 @@
             "title": "Available",
             "description": "Units on sale now; null = unlimited."
           },
+          "nextRelease": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextrelease",
+            "description": "When more goes on sale (for a sold-out combo: when it can be sold again); null if no batch is coming."
+          },
           "components": {
             "anyOf": [
               {

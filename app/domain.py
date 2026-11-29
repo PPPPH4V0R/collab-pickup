@@ -424,6 +424,29 @@ def available(item, items, batches):
     return min(counts) if counts else None
 
 
+def next_release(item, items, on_sale, upcoming):
+    """When more of this menu entry goes on sale; None if no batch is coming.
+    on_sale: batches already released; upcoming: batches not released yet.
+    A single item: its earliest upcoming batch. A combo that is sold out:
+    when it can be sold again, i.e. when every part that ran out has a new
+    batch (the latest of those times). A combo still on sale: the earliest
+    upcoming batch of any of its parts."""
+    def earliest(part_id):
+        times = [b.release_at for b in upcoming if b.item_id == part_id]
+        return min(times) if times else None
+
+    if not item.is_combo:
+        return earliest(item.id) if item.limited else None
+    parts = [part_id for part_id in item.components if items[part_id].limited]
+    ran_out = [part_id for part_id in parts
+               if units_left(part_id, on_sale) < item.components[part_id]]
+    if ran_out:
+        times = [earliest(part_id) for part_id in ran_out]
+        return None if None in times else max(times)
+    times = [t for t in map(earliest, parts) if t is not None]
+    return min(times) if times else None
+
+
 def new_batch(batch_id, item, release_at, quantity):
     """Staff schedule a release batch. Only limited single items are sold
     from batches; a combo always draws on its components' batches."""

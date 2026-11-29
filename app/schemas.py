@@ -63,6 +63,9 @@ class MenuItem(BaseModel):
     price: str = Field(examples=["19.00"])
     perOrderLimit: int | None
     available: int | None = Field(description="Units on sale now; null = unlimited.")
+    nextRelease: str | None = Field(default=None, description=(
+        "When more goes on sale (for a sold-out combo: when it can be sold again); "
+        "null if no batch is coming."))
     components: list[ComboComponent] | None = None
     bonusRemaining: int | None = None
     bonusAvailable: bool | None = None

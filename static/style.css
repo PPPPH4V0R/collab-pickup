@@ -223,6 +223,8 @@ label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 4px;
 
 .item-card .gift.ok { color: var(--ok); font-weight: 600; }
 .item-card .gift.out { color: var(--warn); font-weight: 600; }
+.item-card .next-batch { color: var(--muted); font-size: 0.88rem; }
+.item-card .countdown { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); }
 
 .stepper { display: flex; align-items: center; gap: 6px; margin-top: auto; }
 .stepper button { width: 34px; padding: 6px 0; }
