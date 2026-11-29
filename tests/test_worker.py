@@ -8,7 +8,7 @@ from app.domain import Batch, BonusStock, Item
 from app.memory_repository import MemoryRepository
 from app.payment import PaymentDeclined, PaymentTimeout, PaymentUnavailable
 from app.service import OrderService
-from app.worker import LEASE, MAX_ATTEMPTS, Worker
+from app.worker import LEASE, MAX_ATTEMPTS, Worker, backoff
 
 HERO_SET = [{"itemId": "combo-hero-set", "qty": 1}]
 
@@ -79,7 +79,8 @@ class Shop:
             bonus_stocks=[BonusStock("combo-hero-set", 3)])
         self.provider, self.clock = FakeProvider(), Clock()
         self.service = OrderService(self.repo)
-        self.worker = Worker(self.repo, self.provider, self.clock)
+        # rng 0.5 -> jitter factor 1.0: waits are exactly 1, 2, 4, 8 s
+        self.worker = Worker(self.repo, self.provider, self.clock, rng=lambda: 0.5)
 
     def order(self, key="k1"):
         return self.service.place_order("u-alice", key, HERO_SET).value["orderId"]
@@ -213,6 +214,34 @@ def test_provider_recovering_before_the_last_try_still_pays(shop):
     shop.provider.mode = "ok"
     shop.run_until_quiet()
     assert shop.status(order_id) == "PAID"
+
+
+# ---------- jitter ----------
+
+def test_backoff_is_the_base_wait_times_half_to_one_and_a_half():
+    for attempts, base in [(1, 1), (2, 2), (3, 4), (4, 8)]:
+        assert backoff(attempts, rng=lambda: 0.0).total_seconds() == 0.5 * base
+        assert backoff(attempts, rng=lambda: 0.5).total_seconds() == base
+        assert backoff(attempts, rng=lambda: 0.999).total_seconds() < 1.5 * base
+
+
+def test_random_backoff_stays_in_its_range_and_spreads_out():
+    waits = [backoff(3).total_seconds() for _ in range(200)]   # base 4 s
+    assert all(2.0 <= w < 6.0 for w in waits)
+    assert len(set(waits)) > 100                   # not everyone retries at the same time
+
+
+def test_injected_random_numbers_make_the_retry_time_fixed(shop):
+    shop.worker.rng = lambda: 0.25                 # factor 0.75
+    shop.provider.mode = "down"
+    shop.order()
+    shop.worker.run_once()                         # 1st failure: base 1 s -> 0.75 s
+    shop.clock.advance(seconds=0.7)
+    shop.worker.run_once()
+    assert shop.provider.charge_calls == 1         # not yet
+    shop.clock.advance(seconds=0.05)
+    shop.worker.run_once()
+    assert shop.provider.charge_calls == 2         # exactly at 0.75 s
 
 
 # ---------- expiry and late charges ----------

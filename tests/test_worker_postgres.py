@@ -87,7 +87,7 @@ def test_expiry_and_a_failed_refund_on_postgres(service):
     provider = FakeProvider()
     provider.mode = "timeout_all"                     # charged, but we never heard back
     late = place(service, "k1")
-    worker = Worker(repo, provider, Clock())          # a clock the test moves forward
+    worker = Worker(repo, provider, Clock(), rng=lambda: 0.5)   # a clock the test moves; no jitter
     worker.run_once()
     with engine.begin() as conn:                      # the payment window closes
         conn.execute(text("UPDATE orders SET payment_due_by = now() - interval '1 second'"

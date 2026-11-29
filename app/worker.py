@@ -9,6 +9,7 @@
 # provider happens outside any transaction.
 #
 # Run: python -m app.worker
+import random
 import time
 from datetime import datetime, timedelta, timezone
 from app import domain
@@ -24,9 +25,15 @@ BATCH = 5                            # entries claimed per round
 POLL_SECONDS = 1
 
 
-def backoff(attempts):
-    """Exponential backoff: wait 1, 2, 4, 8 s after the 1st, 2nd, 3rd, 4th failure."""
-    return timedelta(seconds=2 ** (attempts - 1))
+def backoff(attempts, rng=random.random):
+    """Exponential backoff with jitter: the base wait is 1, 2, 4, 8 s after
+    the 1st, 2nd, 3rd, 4th failure, times a random factor from 0.5 to 1.5.
+    Why the jitter: when many orders fail at once (the provider went down),
+    fixed waits would make them all retry in the same second and hit the
+    provider together just as it recovers; random waits spread them out.
+    rng returns a number in [0, 1); tests pass a fixed one."""
+    base = 2 ** (attempts - 1)
+    return timedelta(seconds=base * (0.5 + rng()))
 
 
 def utc_now():
@@ -34,8 +41,9 @@ def utc_now():
 
 
 class Worker:
-    def __init__(self, repo, payment, clock=utc_now):
+    def __init__(self, repo, payment, clock=utc_now, rng=random.random):
         self.repo, self.payment, self.clock = repo, payment, clock
+        self.rng = rng                       # the jitter's random numbers
 
     def run_once(self):
         """One round: expire overdue orders, then send the entries that are due."""
@@ -120,7 +128,7 @@ class Worker:
             uow.save_order(order)
             check_later = entry.give_up_charging(declined)
             if check_later:
-                entry.next_attempt_at = self.clock() + backoff(1)
+                entry.next_attempt_at = self.clock() + backoff(1, self.rng)
             entry.last_error = reason
             uow.save_outbox(entry)
         log("charge.failed", level="warning", order_id=order.id, reason=reason,
@@ -163,12 +171,13 @@ class Worker:
         if entry.attempts >= MAX_ATTEMPTS:
             self._give_up(entry, f"gave up after {entry.attempts} tries: {error}")
             return
-        entry.next_attempt_at = self.clock() + backoff(entry.attempts)
+        wait = backoff(entry.attempts, self.rng)
+        entry.next_attempt_at = self.clock() + wait
         entry.last_error = error
         with self.repo.unit_of_work() as uow:
             uow.save_outbox(entry)
         log("retry.scheduled", level="warning", order_id=entry.order_id, kind=entry.kind,
-            attempt=entry.attempts, retry_in_s=backoff(entry.attempts).seconds, error=error)
+            attempt=entry.attempts, retry_in_s=round(wait.total_seconds(), 1), error=error)
 
     def _give_up(self, entry, reason):
         """Out of tries. A charge for an order still awaiting payment fails

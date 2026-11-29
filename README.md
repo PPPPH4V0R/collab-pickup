@@ -13,7 +13,7 @@ at ordering time that this combo comes without its gift.
 Orders are paid through a payment provider we do not own (MockPay, a
 separate process). The order and the intent to charge are saved in one
 transaction (an outbox); a payment worker charges in the background with
-timeouts, retries with exponential backoff and idempotency keys, and undoes
+timeouts, retries with exponential backoff and jitter and idempotency keys, and undoes
 what cannot go ahead (stock back, refunds). Every request carries a
 correlation id through the API, the worker and MockPay in JSON logs.
 
@@ -221,7 +221,7 @@ prints each status the order goes through and the stock before and after:
 | 1 | `ok` | `PAID`; the order keeps its burger and gift |
 | 2 | `decline` | `FAILED`; burger and gift go back |
 | 3 | `timeout` (charge made, answer after 10 s) | the worker gives up waiting after 2 s, asks `GET /charges/{key}`, finds the charge: `PAID`, charged once |
-| 4 | `down` | tries fail and back off 1 s, 2 s, ...; the payment window closes (the script moves `payment_due_by` to now): `EXPIRED`, stock back; MockPay recovers, but no charge is sent for an expired order (MockPay has none from an earlier try): it stays `EXPIRED` |
+| 4 | `down` | tries fail and back off about 1 s, 2 s, ... (with jitter); the payment window closes (the script moves `payment_due_by` to now): `EXPIRED`, stock back; MockPay recovers, but no charge is sent for an expired order (MockPay has none from an earlier try): it stays `EXPIRED` |
 | 5 | `timeout_all` (charge made, no answer even to a lookup) | the worker cannot tell whether it charged; the payment window closes: `EXPIRED`, stock back; MockPay answers again, the worker looks the charge up (no new charge) and refunds it: `REFUNDED`, stock not given back twice |
 | 6 | `timeout_all` | the charge is made but none of the 5 tries gets an answer: `FAILED`, stock back (nobody waits for an unknown payment); the worker keeps looking the charge up, MockPay answers again: found and refunded, `REFUNDED` |
 | 7 | `ok` | paid, then cancelled: `CANCELLED`, stock back, then `REFUNDED` |
@@ -265,7 +265,7 @@ python -m pytest -q
 | `tests/test_service.py` | the same use cases on the real database, plus 8 concurrent sign-ups with one username, a new item selling after its first batch, and 20 orders racing 10 gift top-ups (the counts must balance) | PostgreSQL running |
 | `tests/test_api.py` | the HTTP layer with FastAPI's TestClient: 401, 403, 400, the error shape, registration (201, 409, role ignored), new menu items (403, 201, 409, 422, 400) | PostgreSQL for the registration tests only |
 | `tests/test_contract.py` | the committed `openapi.json` equals the contract the code generates | nothing |
-| `tests/test_worker.py` | every branch of the payment worker with a fake provider and a test clock: paid, declined, timeout then asked, retries and backoff then give up, expiry, no charge for an expired or cancelled order, an earlier charge found after expiry and refunded, a charge never confirmed in 5 tries found later and refunded (or sent to staff), a decline never looked up, cancel during a charge refunded, refund failing → needs attention, a crashed worker's entry sent after its lease | nothing |
+| `tests/test_worker.py` | every branch of the payment worker with a fake provider and a test clock: paid, declined, timeout then asked, retries and backoff then give up, backoff jitter within ×0.5–×1.5 and fixed when the random numbers are injected, expiry, no charge for an expired or cancelled order, an earlier charge found after expiry and refunded, a charge never confirmed in 5 tries found later and refunded (or sent to staff), a decline never looked up, cancel during a charge refunded, refund failing → needs attention, a crashed worker's entry sent after its lease | nothing |
 | `tests/test_worker_postgres.py` | the worker's SQL: two workers never claim the same entry (`SKIP LOCKED`), results commit with the order and the stock, expiry and a failed refund | PostgreSQL running |
 | `tests/test_mockpay.py` | MockPay: one charge per idempotency key, lookup by key, each failure mode | nothing |
 
@@ -352,7 +352,10 @@ constraints are a last line of defence in the database.
   refunds at most once: delivery is at-least-once, the effect happens once.
 - **Timeouts and retries.** Every call waits at most 2 s. On a timeout the
   worker asks `GET /charges/{key}` before deciding. If MockPay is unavailable
-  the entry is tried again after 1, 2, 4, 8 s.
+  the entry is tried again after 1, 2, 4, 8 s, each multiplied by a random
+  factor from 0.5 to 1.5 (jitter): when many orders fail at once their
+  retries spread out instead of hitting a recovering MockPay in the same
+  second.
 - **Giving up.** Only a decline (402) is certain: no money moved, the order
   fails, the entry is closed. After 5 tries with no answer (timeouts, MockPay
   unreachable) we do not know whether the customer was charged

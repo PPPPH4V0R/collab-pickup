@@ -66,8 +66,9 @@ def status(order_id):
 
 def outbox(order_id, kind):
     with engine.connect() as conn:
-        return conn.execute(text("SELECT status, attempts, last_error FROM outbox"
-                                 " WHERE order_id = :o AND kind = :k"),
+        return conn.execute(text("SELECT status, attempts, last_error,"
+                                 " EXTRACT(EPOCH FROM next_attempt_at - now()) AS retry_in"
+                                 " FROM outbox WHERE order_id = :o AND kind = :k"),
                             {"o": order_id, "k": kind}).mappings().first()
 
 
@@ -143,8 +144,9 @@ def watch_tries(order_id, tries):
         entry = outbox(order_id, "CHARGE")
         if entry["attempts"] > seen:
             seen = entry["attempts"]
+            # The wait is 1, 2, 4, 8 s with random jitter (x0.5 to x1.5).
             show(f"try {seen}", f"failed ({entry['last_error']}), "
-                                f"next try in {2 ** (seen - 1)} s")
+                                f"next try in {float(entry['retry_in']):.1f} s")
         return seen >= tries
     wait_until(enough, f"{tries} failed tries")
 
