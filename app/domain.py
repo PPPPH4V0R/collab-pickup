@@ -36,6 +36,7 @@ OUTBOX_FAILED = "FAILED"        # given up; the order was dealt with
 OUTBOX_SKIPPED = "SKIPPED"      # a charge not sent: the order ended first
 CURRENCY = "CAD"
 PAYMENT_WINDOW = timedelta(minutes=15)    # how long the customer has to pay
+PREP_TIME = timedelta(minutes=15)         # from placing an order to ready for pickup
 
 
 # ---------- errors: each rule violation has a stable, machine-readable code ----------
@@ -170,13 +171,15 @@ class Bonus:
 
 class Order:
     def __init__(self, id, user_id, status, total, currency, payment_due_by,
-                 created_at, lines, claims, bonuses, charge_id=None, needs_attention=False):
+                 created_at, lines, claims, bonuses, charge_id=None, needs_attention=False,
+                 ready_estimate=None):
         self.id, self.user_id, self.status = id, user_id, status
         self.total, self.currency = total, currency
         self.payment_due_by, self.created_at = payment_due_by, created_at
         self.lines, self.claims, self.bonuses = lines, claims, bonuses
         self.charge_id = charge_id                  # the provider's id, once charged
         self.needs_attention = needs_attention      # a person has to refund by hand
+        self.ready_estimate = ready_estimate        # when it should be ready for pickup
 
     @property
     def may_be_charged(self):
@@ -372,7 +375,13 @@ def place_order(order_id, user_id, wanted, units, items, batches, bonus_stock, n
     total = sum((line.unit_price * line.qty for line in lines), Decimal("0.00"))
 
     return Order(order_id, user_id, PENDING_PAYMENT, total, CURRENCY,
-                 now + PAYMENT_WINDOW, now, lines, claims, bonuses)
+                 now + PAYMENT_WINDOW, now, lines, claims, bonuses,
+                 ready_estimate=ready_estimate(now))
+
+
+def ready_estimate(placed_at):
+    """When an order placed at this time should be ready for pickup."""
+    return placed_at + PREP_TIME
 
 
 def _take_from_batches(item_id, qty, batches):

@@ -1445,11 +1445,17 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "readyIfOrderedNow": {
+            "type": "string",
+            "title": "Readyiforderednow",
+            "description": "When an order placed now should be ready for pickup."
           }
         },
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "readyIfOrderedNow"
         ],
         "title": "MenuResponse"
       },
@@ -1650,6 +1656,11 @@
             "type": "string",
             "title": "Paymentdueby"
           },
+          "readyBy": {
+            "type": "string",
+            "title": "Readyby",
+            "description": "When the order should be ready for pickup."
+          },
           "createdAt": {
             "type": "string",
             "title": "Createdat"
@@ -1683,6 +1694,7 @@
           "total",
           "currency",
           "paymentDueBy",
+          "readyBy",
           "createdAt",
           "lines",
           "claimedUnits",
@@ -1768,6 +1780,11 @@
             "type": "string",
             "title": "Paymentdueby"
           },
+          "readyBy": {
+            "type": "string",
+            "title": "Readyby",
+            "description": "When the order should be ready for pickup."
+          },
           "createdAt": {
             "type": "string",
             "title": "Createdat"
@@ -1806,6 +1823,7 @@
           "total",
           "currency",
           "paymentDueBy",
+          "readyBy",
           "createdAt",
           "lines",
           "claimedUnits",

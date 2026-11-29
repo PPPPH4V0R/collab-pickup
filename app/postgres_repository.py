@@ -159,11 +159,12 @@ class PostgresUnitOfWork(UnitOfWork):
 
     def add_order(self, order):
         self._run("INSERT INTO orders (id, user_id, status, total, currency,"
-                  " payment_due_by, created_at)"
-                  " VALUES (:id, :u, :s, :t, :c, :due, :at)",
+                  " payment_due_by, created_at, ready_estimate)"
+                  " VALUES (:id, :u, :s, :t, :c, :due, :at, :ready)",
                   {"id": order.id, "u": order.user_id, "s": order.status,
                    "t": order.total, "c": order.currency,
-                   "due": order.payment_due_by, "at": order.created_at})
+                   "due": order.payment_due_by, "at": order.created_at,
+                   "ready": order.ready_estimate})
         for line in order.lines:
             self._run("INSERT INTO order_lines (order_id, item_id, qty, unit_price)"
                       " VALUES (:o, :i, :q, :p)",
@@ -211,7 +212,7 @@ class PostgresUnitOfWork(UnitOfWork):
             p).mappings()]
         return Order(row["id"], row["user_id"], row["status"], row["total"], row["currency"],
                      row["payment_due_by"], row["created_at"], lines, claims, bonuses,
-                     row["charge_id"], row["needs_attention"])
+                     row["charge_id"], row["needs_attention"], row["ready_estimate"])
 
     # ---------- outbox: payment calls we owe ----------
 

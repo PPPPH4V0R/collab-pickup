@@ -2,6 +2,7 @@
 # READY and PICKED_UP. In-memory repository, paid through the fake provider
 # of test_worker.py.
 # Run from the project root: python -m pytest -q tests/test_pickup.py
+from datetime import datetime, timedelta, timezone
 import pytest
 from app import domain
 from test_worker import Shop
@@ -71,3 +72,17 @@ def test_picked_up_orders_leave_the_queue(shop):
 def test_unknown_order_cannot_be_advanced(shop):
     with pytest.raises(domain.OrderNotFound):
         shop.service.advance_order("ord_missing")
+
+
+# ---------- estimated pickup time ----------
+
+def test_order_is_ready_fifteen_minutes_after_it_was_placed(shop):
+    placed = shop.service.get_order("u-alice", shop.order())
+    created = datetime.fromisoformat(placed["createdAt"])
+    assert datetime.fromisoformat(placed["readyBy"]) - created == domain.PREP_TIME
+
+
+def test_menu_tells_when_an_order_placed_now_would_be_ready(shop):
+    before = datetime.now(timezone.utc).replace(microsecond=0)
+    ready = datetime.fromisoformat(shop.service.get_menu()["readyIfOrderedNow"])
+    assert timedelta(minutes=14) < ready - before <= domain.PREP_TIME + timedelta(seconds=1)

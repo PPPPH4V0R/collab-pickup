@@ -62,7 +62,7 @@ async function loadQueue() {
   const r = await api("GET", "/staff/orders");
   const orders = r.data.orders;
   document.getElementById("queue").innerHTML = orders.length === 0
-    ? `<tr><td colspan="6" class="empty">No orders to prepare.</td></tr>`
+    ? `<tr><td colspan="7" class="empty">No orders to prepare.</td></tr>`
     : orders.map(o => {
         const step = QUEUE_STEP[o.status];
         const gifts = o.bonus.filter(b => b.included).length;
@@ -72,6 +72,7 @@ async function loadQueue() {
         <td>${esc(o.customer)}</td>
         <td>${o.lines.map(l => `${l.qty} × ${esc(itemName(l.itemId))}`).join("<br>")}</td>
         <td>${gifts ? `<span class="pill brand">Give ${gifts} bonus gift${gifts > 1 ? "s" : ""}</span>` : "—"}</td>
+        <td>${esc(formatClock(o.readyBy))}</td>
         <td><span class="pill ${step.pill}">${step.label}</span></td>
         <td><button class="small" data-advance="${esc(o.orderId)}">${step.next}</button></td>
       </tr>`;

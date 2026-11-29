@@ -70,6 +70,8 @@ class MenuItem(BaseModel):
 
 class MenuResponse(BaseModel):
     items: list[MenuItem]
+    readyIfOrderedNow: str = Field(description="When an order placed now should be ready "
+                                               "for pickup.")
 
 
 # ---------- orders ----------
@@ -109,6 +111,7 @@ class OrderResponse(BaseModel):
     total: str = Field(examples=["24.50"])
     currency: str = Field(examples=["CAD"])
     paymentDueBy: str
+    readyBy: str = Field(description="When the order should be ready for pickup.")
     createdAt: str
     lines: list[OrderLineOut]
     claimedUnits: list[ClaimedUnit]

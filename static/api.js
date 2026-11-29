@@ -89,6 +89,11 @@ function errorText(data) {
   return (data.error && data.error.message) || "Something went wrong. Please try again.";
 }
 
+// Just the time of day, e.g. "3:25 p.m." (for times later today).
+function formatClock(iso) {
+  return new Date(iso).toLocaleTimeString("en-CA", { timeStyle: "short" });
+}
+
 function formatTime(iso) {
   return new Date(iso).toLocaleString("en-CA", { dateStyle: "medium", timeStyle: "short" });
 }

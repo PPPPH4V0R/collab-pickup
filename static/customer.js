@@ -211,6 +211,8 @@ function orderCard(o) {
           `<li>${l.qty} × ${esc(itemName(l.itemId))}</li>`).join("")}</ul></div>
         ${gift ? `<div><h4>Bonus gift</h4>${gift}</div>` : ""}
         ${pending ? `<div><h4>Pay by</h4>${esc(formatTime(o.paymentDueBy))}</div>` : ""}
+        ${["PENDING_PAYMENT", "PAID", "PREPARING"].includes(o.status)
+          ? `<div><h4>Ready around</h4>${esc(formatClock(o.readyBy))}</div>` : ""}
       </div>
     </div>`;
 }

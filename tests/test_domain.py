@@ -276,6 +276,11 @@ def test_giving_up_without_an_answer_keeps_checking():
     assert (entry.status, entry.attempts) == ("PENDING", 0)
 
 
+def test_new_order_is_ready_after_the_preparation_time():
+    placed = order([("fries", 1)], [], {})
+    assert placed.ready_estimate == NOW + timedelta(minutes=15)
+
+
 def test_pickup_steps_go_one_at_a_time():
     placed = order_in(PAID, "ch_1")
     for expected in ("PREPARING", "READY", "PICKED_UP"):

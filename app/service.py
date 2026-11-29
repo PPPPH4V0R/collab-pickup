@@ -68,7 +68,8 @@ class OrderService:
             batches = uow.load_released_batches(items.keys(), lock=False)
             gifts = uow.load_bonus_stock(items.keys(), lock=False)
         return {"items": [self._menu_entry(item, items, batches, gifts)
-                          for item in items.values()]}
+                          for item in items.values()],
+                "readyIfOrderedNow": _iso(domain.ready_estimate(datetime.now(timezone.utc)))}
 
     def list_orders(self, user_id):
         with self.repo.unit_of_work() as uow:
@@ -276,6 +277,7 @@ class OrderService:
             "total": _money(order.total),
             "currency": order.currency,
             "paymentDueBy": _iso(order.payment_due_by),
+            "readyBy": _iso(order.ready_estimate),
             "createdAt": _iso(order.created_at),
             "lines": [{"itemId": l.item_id, "qty": l.qty, "unitPrice": _money(l.unit_price)}
                       for l in order.lines],
