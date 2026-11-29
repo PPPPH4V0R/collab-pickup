@@ -245,6 +245,16 @@ label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 4px;
 
 .cart-actions { display: grid; gap: 8px; margin-top: 12px; }
 
+/* ---------- checkout ---------- */
+
+.page.checkout { max-width: 560px; }
+.cart-lines .gift { font-size: 0.85rem; font-weight: 600; }
+.cart-lines .gift.ok { color: var(--ok); }
+.cart-lines .gift.out { color: var(--warn); }
+.facts-list { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 16px 0 4px; }
+.facts-list dt { color: var(--muted); }
+.facts-list dd { margin: 0; font-weight: 600; }
+
 /* ---------- orders ---------- */
 
 .orders { display: grid; gap: 12px; }

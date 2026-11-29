@@ -153,14 +153,14 @@ def test_price_must_be_a_money_string():
 # ---------- web pages (static files, not part of the contract) ----------
 
 def test_the_four_pages_are_served():
-    for path in ["/login", "/staff/login", "/customer", "/staff"]:
+    for path in ["/login", "/staff/login", "/customer", "/checkout", "/staff"]:
         response = client.get(path)
         assert response.status_code == 200, path
         assert response.headers["content-type"].startswith("text/html")
 
 
 def test_pages_and_their_files_are_never_cached():
-    for path in ["/login", "/staff/login", "/customer", "/staff",
+    for path in ["/login", "/staff/login", "/customer", "/checkout", "/staff",
                  "/static/style.css", "/static/api.js", "/static/customer.js"]:
         assert client.get(path).headers.get("cache-control") == "no-store", path
 

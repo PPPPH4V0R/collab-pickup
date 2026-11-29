@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Collab Pickup · Checkout</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/customer">Collab Pickup</a>
+  <div class="nav-user">
+    <strong id="who-name"></strong>
+    <button class="secondary small" id="logout">Log out</button>
+  </div>
+</header>
+
+<main class="page checkout">
+  <div id="result" class="hidden"></div>
+
+  <section class="card" id="summary">
+    <h2>Checkout</h2>
+    <ul class="cart-lines" id="lines"></ul>
+    <div class="cart-total"><span>Total</span><span id="total"></span></div>
+    <dl class="facts-list">
+      <dt>Ready around</dt><dd id="ready-at"></dd>
+      <dt>Pickup name</dt><dd id="pickup-name"></dd>
+      <dt>Payment</dt><dd>MockPay test card</dd>
+    </dl>
+    <div class="cart-actions">
+      <button id="place">Place order</button>
+      <button class="secondary" id="back">Back to menu</button>
+    </div>
+  </section>
+
+  <section class="card hidden" id="payment">
+    <h2 id="payment-title">Processing payment…</h2>
+    <p id="payment-text" class="muted"></p>
+    <div class="cart-actions">
+      <button id="to-orders">View my orders</button>
+    </div>
+  </section>
+</main>
+
+<script src="/static/api.js"></script>
+<script src="/static/checkout.js"></script>
+</body>
+</html>

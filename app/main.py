@@ -1,6 +1,6 @@
 # Wiring: build the layers, create the FastAPI app, turn every error into
 # the one error shape of the contract, add the health checks and serve
-# the four web pages (customer and staff sign-in, customer site, staff site).
+# the web pages (customer and staff sign-in, customer site, checkout, staff site).
 # Run: uvicorn app.main:app --host 127.0.0.1 --port 8000
 import re
 import time
@@ -142,7 +142,7 @@ def readiness():
 # Plain HTML clients of the API; not part of the contract.
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
-PAGES = {"/login", "/staff/login", "/customer", "/staff"}
+PAGES = {"/login", "/staff/login", "/customer", "/checkout", "/staff"}
 
 
 @app.middleware("http")
@@ -170,6 +170,11 @@ def login_page():
 @app.get("/customer", include_in_schema=False)
 def customer_page():
     return FileResponse(STATIC / "customer.html")
+
+
+@app.get("/checkout", include_in_schema=False)
+def checkout_page():
+    return FileResponse(STATIC / "checkout.html")
 
 
 @app.get("/staff", include_in_schema=False)

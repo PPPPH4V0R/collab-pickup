@@ -1,7 +1,8 @@
-// Customer site: menu, cart, placing and cancelling orders.
+// Customer site: menu, cart, my orders and cancelling them. Orders are placed
+// on the checkout page.
 
 let menu = [];             // items from GET /menu
-let cart = {};             // itemId -> quantity
+let cart = JSON.parse(sessionStorage.getItem("cart") || "{}");   // itemId -> quantity
 
 const resultBox = document.getElementById("result");
 
@@ -101,7 +102,13 @@ function setQty(itemId, qty) {
   qty = Math.max(0, Math.min(50, Math.floor(qty) || 0));
   if (qty === 0) delete cart[itemId];
   else cart[itemId] = qty;
+  saveCart();
   renderCart();
+}
+
+// The cart lives in sessionStorage so the checkout page can read it.
+function saveCart() {
+  sessionStorage.setItem("cart", JSON.stringify(cart));
 }
 
 // ---------- cart ----------
@@ -123,51 +130,17 @@ function renderCart() {
 
 document.getElementById("clear").addEventListener("click", () => {
   cart = {};
+  saveCart();
   renderMenu();
   renderCart();
 });
 
-// ---------- placing an order ----------
+// ---------- checkout ----------
 
-// Every order gets a fresh Idempotency-Key, so a network retry of the same
-// request can never place it twice.
-document.getElementById("place").addEventListener("click", async () => {
-  const button = document.getElementById("place");
-  button.disabled = true;
-  const lines = Object.keys(cart).map(itemId => ({ itemId, qty: cart[itemId] }));
-  const r = await api("POST", "/orders", {
-    body: { lines },
-    headers: { "Idempotency-Key": newIdempotencyKey() },
-  });
-  if (r.ok) {
-    const o = r.data;
-    const gift = o.bonus.length === 0 ? "" : o.bonus.some(b => b.included)
-      ? " Bonus gift included." : " Bonus gifts have run out.";
-    showAlert(resultBox, "ok", `Order placed: ${o.currency} ${o.total}.${gift}`);
-    cart = {};
-  } else {
-    showAlert(resultBox, "err", orderErrorText(r.data));
-  }
-  resultBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  await Promise.all([loadMenu(), loadOrders()]);
-  watchOrders();
+document.getElementById("place").addEventListener("click", () => {
+  saveCart();
+  location.href = "/checkout";
 });
-
-// One sentence for the customer. For "sold out" and "too many" the item's
-// name makes the server's message clearer.
-function orderErrorText(data) {
-  const e = data.error || {};
-  const d = e.details || {};
-  if (e.code === "SOLD_OUT") {
-    return d.available === 0
-      ? `${itemName(d.itemId)} is sold out right now.`
-      : `Only ${d.available} ${itemName(d.itemId)} left.`;
-  }
-  if (e.code === "PER_ORDER_LIMIT") {
-    return `At most ${d.limit} ${itemName(d.itemId)} per order.`;
-  }
-  return errorText(data);
-}
 
 // ---------- my orders ----------
 
