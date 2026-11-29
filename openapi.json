@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Collab Pickup API",
-    "description": "\nPickup ordering for limited collab items, combos and bonus gifts.\n\nEvery error has the shape `{\"error\": {\"code\", \"message\", \"details\"}}`.\n\n| Code | Status | Meaning | Retry? | What the client should do |\n|---|---|---|---|---|\n| `VALIDATION_ERROR` | 400 | The request does not match the schema (bad JSON, missing field or header, qty out of range) | No | Fix the request |\n| `UNAUTHENTICATED` | 401 | No bearer token | After login | Log in, then send it with the token |\n| `INVALID_TOKEN` | 401 | Token forged, tampered, expired, or for another audience | After login | Log in again for a new token |\n| `INVALID_CREDENTIALS` | 401 | Wrong username or password | No | Ask the user again |\n| `FORBIDDEN` | 403 | Your role may not do this | No | Use an account with the right role |\n| `ORDER_NOT_FOUND` | 404 | No such order among yours | No | Check the order id |\n| `ITEM_NOT_FOUND` | 404 | No such item | No | Check the item id |\n| `HTTP_ERROR` | 404/405 | Unknown URL or wrong method | No | Check the URL and method |\n| `SOLD_OUT` | 409 | Not enough units on sale now | No, not with the same key (it replays SOLD_OUT) | Order later with a NEW Idempotency-Key, e.g. when a batch opens |\n| `ORDER_NOT_CANCELLABLE` | 409 | The order is being prepared or has already ended | No | Nothing to do |\n| `ITEM_NOT_SOLD_OUT` | 409 | Waitlist: the item is still on sale | No | Order it instead |\n| `ALREADY_ON_WAITLIST` | 409 | Waitlist: you already joined it for this item | No | Nothing to do |\n| `OFFER_NOT_AVAILABLE` | 409 | Waitlist: no unit is held for you (not yet, or the hold ran out) | No | Wait, or join again later |\n| `WAITLIST_ENTRY_CLOSED` | 409 | Waitlist: the entry was already claimed or has lapsed | No | Nothing to do |\n| `WAITLIST_ENTRY_NOT_FOUND` | 404 | No such waitlist entry among yours | No | Check the entry id |\n| `WAITLIST_NOT_ALLOWED` | 422 | Only limited single items have a waitlist | No | Wait for the combo's sold-out item instead |\n| `ORDER_NOT_ADVANCEABLE` | 409 | Staff: the order has no next pickup step (not paid, or already picked up) | No | Refresh the order queue |\n| `USERNAME_TAKEN` | 409 | Someone already registered this username | No | Register with another username |\n| `ITEM_ID_TAKEN` | 409 | A menu item with this id already exists | No | Choose another id |\n| `PER_ORDER_LIMIT` | 422 | More units of an item than one order may take | No | Lower the quantity and use a NEW key |\n| `UNKNOWN_ITEM` | 422 | An order line names an item not on the menu | No | Fix the line and use a NEW key |\n| `IDEMPOTENCY_KEY_REUSED` | 422 | This key was already used with a different request | No | Use a NEW key for a new request |\n| `BATCH_NOT_ALLOWED` | 422 | Batches only exist for limited single items | No | Pick a limited single item |\n| `INVALID_ITEM` | 422 | The new item breaks a menu rule; `details.reason` says which | No | Fix the item as the reason says |\n| `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |\n| `INTERNAL_ERROR` | 500 | Unexpected failure on our side | Yes, with the SAME Idempotency-Key | Retry later: an order is saved together with its key, so the retry either replays it or places it once |\n\n`POST /orders` needs an `Idempotency-Key`. Resending the same key with the same body\nreturns the original answer with the header `Idempotency-Replayed: true`.\nGET requests and `POST /orders/{id}/cancel` can always be retried safely.\n\nA new order is `PENDING_PAYMENT`; payment happens in the background, and the order then\nbecomes `PAID`, `FAILED` (declined) or `EXPIRED` (unpaid after `paymentDueBy`). A cancelled\norder is `CANCELLED`; if it had been paid it becomes `REFUNDED` once the money is back.\nStaff then move a paid order through `PREPARING`, `READY` and `PICKED_UP`, one step at a\ntime; from `PREPARING` on it can no longer be cancelled.\n\nEvery response carries an `X-Request-ID` header. Send your own (letters, digits, `-`, `_`,\nat most 64) to find your request in our logs; otherwise one is made for you.\n",
+    "description": "\nPickup ordering for limited collab items, combos and bonus gifts.\n\nEvery error has the shape `{\"error\": {\"code\", \"message\", \"details\"}}`.\n\n| Code | Status | Meaning | Retry? | What the client should do |\n|---|---|---|---|---|\n| `VALIDATION_ERROR` | 400 | The request does not match the schema (bad JSON, missing field or header, qty out of range) | No | Fix the request |\n| `UNAUTHENTICATED` | 401 | No bearer token | After login | Log in, then send it with the token |\n| `INVALID_TOKEN` | 401 | Token forged, tampered, expired, or for another audience | After login | Log in again for a new token |\n| `INVALID_CREDENTIALS` | 401 | Wrong username or password | No | Ask the user again |\n| `FORBIDDEN` | 403 | Your role may not do this | No | Use an account with the right role |\n| `ORDER_NOT_FOUND` | 404 | No such order among yours | No | Check the order id |\n| `ITEM_NOT_FOUND` | 404 | No such item | No | Check the item id |\n| `HTTP_ERROR` | 404/405 | Unknown URL or wrong method | No | Check the URL and method |\n| `SOLD_OUT` | 409 | Not enough units on sale now | No, not with the same key (it replays SOLD_OUT) | Order later with a NEW Idempotency-Key, e.g. when a batch opens |\n| `ORDER_NOT_CANCELLABLE` | 409 | The order is being prepared or has already ended | No | Nothing to do |\n| `ITEM_NOT_SOLD_OUT` | 409 | Waitlist: the item is still on sale | No | Order it instead |\n| `ALREADY_ON_WAITLIST` | 409 | Waitlist: you already joined it for this item | No | Nothing to do |\n| `OFFER_NOT_AVAILABLE` | 409 | Waitlist: no unit is held for you (not yet, or the hold ran out) | No | Wait, or join again later |\n| `WAITLIST_ENTRY_CLOSED` | 409 | Waitlist: the entry was already claimed or has lapsed | No | Nothing to do |\n| `WAITLIST_ENTRY_NOT_FOUND` | 404 | No such waitlist entry among yours | No | Check the entry id |\n| `WAITLIST_NOT_ALLOWED` | 422 | Only limited single items have a waitlist | No | Wait for the combo's sold-out item instead |\n| `ORDER_NOT_ADVANCEABLE` | 409 | Staff: the order has no next pickup step (not paid, or already picked up) | No | Refresh the order queue |\n| `USERNAME_TAKEN` | 409 | Someone already registered this username | No | Register with another username |\n| `ITEM_ID_TAKEN` | 409 | A menu item with this id already exists | No | Choose another id |\n| `PER_ORDER_LIMIT` | 422 | More units of an item than one order may take | No | Lower the quantity and use a NEW key |\n| `UNKNOWN_ITEM` | 422 | An order line names an item not on the menu | No | Fix the line and use a NEW key |\n| `IDEMPOTENCY_KEY_REUSED` | 422 | This key was already used with a different request | No | Use a NEW key for a new request |\n| `BATCH_NOT_ALLOWED` | 422 | Batches only exist for limited single items | No | Pick a limited single item |\n| `INVALID_ITEM` | 422 | The new item breaks a menu rule; `details.reason` says which | No | Fix the item as the reason says |\n| `INVALID_CHOICE` | 422 | An order line chooses an item that its combo does not offer in that slot | No | Pick one of the slot's options from the menu and use a NEW key |\n| `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |\n| `INTERNAL_ERROR` | 500 | Unexpected failure on our side | Yes, with the SAME Idempotency-Key | Retry later: an order is saved together with its key, so the retry either replays it or places it once |\n\n`POST /orders` needs an `Idempotency-Key`. Resending the same key with the same body\nreturns the original answer with the header `Idempotency-Replayed: true`.\nGET requests and `POST /orders/{id}/cancel` can always be retried safely.\n\nA new order is `PENDING_PAYMENT`; payment happens in the background, and the order then\nbecomes `PAID`, `FAILED` (declined) or `EXPIRED` (unpaid after `paymentDueBy`). A cancelled\norder is `CANCELLED`; if it had been paid it becomes `REFUNDED` once the money is back.\nStaff then move a paid order through `PREPARING`, `READY` and `PICKED_UP`, one step at a\ntime; from `PREPARING` on it can no longer be cancelled.\n\nEvery response carries an `X-Request-ID` header. Send your own (letters, digits, `-`, `_`,\nat most 64) to find your request in our logs; otherwise one is made for you.\n",
     "version": "0.1.0"
   },
   "paths": {
@@ -1617,6 +1617,40 @@
         ],
         "title": "ClaimedUnit"
       },
+      "ComboChoice": {
+        "properties": {
+          "slot": {
+            "type": "string",
+            "title": "Slot",
+            "examples": [
+              "drink"
+            ]
+          },
+          "default": {
+            "type": "string",
+            "title": "Default",
+            "description": "Used when an order line does not choose.",
+            "examples": [
+              "drink-blue-soda"
+            ]
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options",
+            "description": "The items allowed in this slot, the default first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "slot",
+          "default",
+          "options"
+        ],
+        "title": "ComboChoice"
+      },
       "ComboComponent": {
         "properties": {
           "itemId": {
@@ -1790,6 +1824,21 @@
               }
             ],
             "title": "Components"
+          },
+          "choices": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ComboChoice"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choices",
+            "description": "A combo: the slots where the customer may choose an item."
           },
           "bonusRemaining": {
             "anyOf": [
@@ -1973,6 +2022,30 @@
             "maximum": 50.0,
             "minimum": 1.0,
             "title": "Qty"
+          },
+          "choices": {
+            "anyOf": [
+              {
+                "patternProperties": {
+                  "^[A-Za-z0-9_-]{1,64}$": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                  }
+                },
+                "type": "object",
+                "maxProperties": 5
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choices",
+            "description": "Optional, for a combo: slot -> chosen item, e.g. {\"drink\": \"drink-lemonade\"}. A slot left out gets its default item; a line without choices orders the defaults.",
+            "examples": [
+              {
+                "drink": "drink-lemonade"
+              }
+            ]
           }
         },
         "type": "object",
@@ -1995,6 +2068,21 @@
           "unitPrice": {
             "type": "string",
             "title": "Unitprice"
+          },
+          "choices": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choices",
+            "description": "As ordered; null = defaults."
           }
         },
         "type": "object",

@@ -152,6 +152,11 @@ class WaitlistEntryClosed(DomainError):
     message = "This waitlist entry has already been used or has lapsed."
 
 
+class InvalidChoice(DomainError):
+    code = "INVALID_CHOICE"
+    message = "A choice on an order line is not offered for that item (see details)."
+
+
 class InvalidTransition(DomainError):
     code = "INVALID_TRANSITION"
     message = "The order cannot make this status change."
@@ -169,16 +174,49 @@ def new_customer(user_id, username, password_hash):
 # ---------- the objects ----------
 
 class Item:
-    def __init__(self, id, name, kind, price, limited, per_order_limit, components=None):
+    def __init__(self, id, name, kind, price, limited, per_order_limit, components=None,
+                 choices=None, category="other"):
         self.id, self.name, self.kind = id, name, kind
         self.price = Decimal(price)
         self.limited = limited                     # sold only from release batches?
         self.per_order_limit = per_order_limit     # None = no limit
         self.components = components or {}         # combo only: item_id -> qty
+        # Combo only: slot -> the items allowed there, the default first.
+        # The default is the component in self.components.
+        self.choices = choices or {}
+        self.category = category                   # food, drink or other
 
     @property
     def is_combo(self):
         return self.kind == "combo"
+
+    def parts(self, chosen=None):
+        """The single items one unit of this menu entry is made of:
+        {item_id: qty}. For a combo, each chosen item replaces the default of
+        its slot; a slot that is not chosen keeps its default, so a line
+        without choices means exactly what it did before choices existed."""
+        chosen = chosen or {}
+        if not self.is_combo:
+            if chosen:
+                raise InvalidChoice(itemId=self.id, choices=chosen)
+            return {self.id: 1}
+        parts = dict(self.components)
+        for slot, pick in chosen.items():
+            allowed = self.choices.get(slot)
+            if allowed is None or pick not in allowed:
+                raise InvalidChoice(itemId=self.id, slot=slot, choice=pick)
+            default = allowed[0]
+            qty = parts.pop(default)
+            parts[pick] = parts.get(pick, 0) + qty
+        return parts
+
+    def options_for(self, part_id):
+        """The items that may stand in for this component: its slot's
+        allowed items, or just itself when it has no slot."""
+        for allowed in self.choices.values():
+            if allowed[0] == part_id:
+                return allowed
+        return [part_id]
 
 
 class Batch:
@@ -203,8 +241,9 @@ class BonusRelease:
 
 
 class OrderLine:
-    def __init__(self, item_id, qty, unit_price):
+    def __init__(self, item_id, qty, unit_price, choices=None):
         self.item_id, self.qty, self.unit_price = item_id, qty, unit_price
+        self.choices = choices or None             # e.g. {"drink": "drink-lemonade"}
 
 
 class Claim:
@@ -461,16 +500,16 @@ def order_for_offer(entry, order_id, item, now):
 
 def units_needed(wanted, items):
     """Turn the order lines into single-item unit counts. A combo is
-    expanded into its components, so a Hero Set and a Hero Burger both
-    count against the same burger stock.
-    wanted: list of (item_id, qty). Returns {single item_id: qty}."""
+    expanded into its components (with the customer's choices), so a Hero
+    Set and a Hero Burger both count against the same burger stock.
+    wanted: list of (item_id, qty) or (item_id, qty, choices).
+    Returns {single item_id: qty}."""
     units = {}
-    for item_id, qty in wanted:
+    for item_id, qty, *chosen in wanted:
         item = items.get(item_id)
         if item is None:
             raise UnknownItem(itemId=item_id)
-        parts = item.components if item.is_combo else {item_id: 1}
-        for part_id, part_qty in parts.items():
+        for part_id, part_qty in item.parts(chosen[0] if chosen else None).items():
             units[part_id] = units.get(part_id, 0) + part_qty * qty
     return units
 
@@ -510,7 +549,7 @@ def place_order(order_id, user_id, wanted, units, items, batches, bonus_stock, n
     # 3. Each combo unit gets a bonus gift if one is left. Running out of
     #    gifts never blocks the order; it is recorded as included=False.
     bonuses = []
-    for item_id, qty in wanted:
+    for item_id, qty, *_ in wanted:
         if items[item_id].is_combo:
             for _ in range(qty):
                 stock = bonus_stock.get(item_id)
@@ -520,7 +559,8 @@ def place_order(order_id, user_id, wanted, units, items, batches, bonus_stock, n
                 bonuses.append(Bonus(item_id, included))
 
     # 4. Price the order.
-    lines = [OrderLine(item_id, qty, items[item_id].price) for item_id, qty in wanted]
+    lines = [OrderLine(item_id, qty, items[item_id].price, chosen[0] if chosen else None)
+             for item_id, qty, *chosen in wanted]
     total = sum((line.unit_price * line.qty for line in lines), Decimal("0.00"))
 
     return Order(order_id, user_id, PENDING_PAYMENT, total, CURRENCY,
@@ -565,11 +605,15 @@ def give_back(order, batches, bonus_stock):
 
 def available(item, items, batches):
     """How many of this menu entry can be ordered now; None = unlimited.
-    A combo is limited by its scarcest limited component."""
+    A combo is limited by its scarcest component; a component with a choice
+    counts its best-stocked option (an unlimited option never limits)."""
     if not item.is_combo:
         return units_left(item.id, batches) if item.limited else None
-    counts = [units_left(part_id, batches) // qty
-              for part_id, qty in item.components.items() if items[part_id].limited]
+    counts = []
+    for part_id, qty in item.components.items():
+        options = item.options_for(part_id)
+        if all(items[o].limited for o in options):
+            counts.append(max(units_left(o, batches) for o in options) // qty)
     return min(counts) if counts else None
 
 

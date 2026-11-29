@@ -213,6 +213,24 @@ def test_scheduled_gifts_need_a_time_zone():
     assert_error_shape(response, "VALIDATION_ERROR")
 
 
+# ---------- combo choices ----------
+
+def test_an_invalid_choice_gives_422():
+    # Reaches the database: the menu decides which choices exist.
+    response = client.post("/orders", headers={**ALICE, "Idempotency-Key": secrets.token_hex(8)},
+                           json={"lines": [{"itemId": "combo-hero-set", "qty": 1,
+                                            "choices": {"drink": "fries"}}]})
+    assert response.status_code == 422
+    assert_error_shape(response, "INVALID_CHOICE")
+
+
+def test_a_choice_must_look_like_an_id():
+    response = client.post("/orders", headers={**ALICE, "Idempotency-Key": "k"},
+                           json={"lines": [{"itemId": "combo-hero-set", "qty": 1,
+                                            "choices": {"drink": "a b"}}]})
+    assert response.status_code == 400
+
+
 # ---------- waitlist ----------
 
 def test_staff_cannot_use_the_waitlist():

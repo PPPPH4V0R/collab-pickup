@@ -35,6 +35,7 @@ STATUS = {
     "BATCH_NOT_ALLOWED": 422,
     "INVALID_ITEM": 422,
     "NOT_A_COMBO": 422,
+    "INVALID_CHOICE": 422,
 }
 
 
@@ -83,7 +84,10 @@ def place_order(body: schemas.PlaceOrderRequest,
                 user: User = Depends(require_role("customer"))):
     """Place a pickup order. Sending the same Idempotency-Key and body again
     returns the original answer with the header Idempotency-Replayed: true."""
-    out = service.place_order(user.id, idempotency_key, [line.model_dump() for line in body.lines])
+    # exclude_none: a line without choices is fingerprinted exactly as before
+    # choices existed, so an old request replays as it always did.
+    out = service.place_order(user.id, idempotency_key,
+                              [line.model_dump(exclude_none=True) for line in body.lines])
     if out.ok:
         response = JSONResponse(out.value, status_code=201)
     else:

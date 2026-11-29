@@ -181,3 +181,12 @@ def test_menu_shows_the_next_batch_and_the_next_gifts(service):
     assert menu["combo-hero-set"]["nextBonusGifts"] == 3           # seed: 3 gifts tomorrow
     assert menu["drink-blue-soda"]["nextRelease"] is None       # no soda batch coming
     assert menu["fries"]["nextRelease"] is None                 # unlimited
+
+
+def test_choosing_lemonade_takes_it_from_the_lemonade_batch(service):
+    out = service.place_order("u-alice", "k1", [{"itemId": "combo-hero-set", "qty": 1,
+                                                 "choices": {"drink": "drink-lemonade"}}])
+    assert out.ok
+    assert (remaining("b-soda-1"), remaining("b-lemonade-1")) == (10, 9)
+    assert service.get_order("u-alice", out.value["orderId"])["lines"][0]["choices"] == \
+        {"drink": "drink-lemonade"}                            # stored and read back

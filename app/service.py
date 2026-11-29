@@ -113,13 +113,13 @@ class OrderService:
             return self._place(uow, user_id, lines, lock=False, demo_delay=demo_delay)
 
     def _place(self, uow, user_id, lines, lock, demo_delay):
-        wanted = [(line["itemId"], line["qty"]) for line in lines]
+        wanted = [(line["itemId"], line["qty"], line.get("choices")) for line in lines]
         try:
             items = uow.load_items()
             units = domain.units_needed(wanted, items)                 # expand combos
             domain.check_per_order_limits(units, items)                # per-order limits
             batches = uow.load_released_batches(units.keys(), lock=lock)   # lock batches
-            combo_ids = [item_id for item_id, _ in wanted if items[item_id].is_combo]
+            combo_ids = [item_id for item_id, *_ in wanted if items[item_id].is_combo]
             gifts = uow.load_bonus_stock(combo_ids, lock=lock)         # then lock gifts
             order = domain.place_order(self._new_order_id(), user_id, wanted, units,
                                        items, batches, gifts, datetime.now(timezone.utc))
@@ -329,6 +329,8 @@ class OrderService:
         if item.is_combo:
             gift = gifts.get(item.id)
             entry["components"] = [{"itemId": i, "qty": q} for i, q in item.components.items()]
+            entry["choices"] = [{"slot": slot, "default": allowed[0], "options": allowed}
+                                for slot, allowed in item.choices.items()]
             entry["bonusRemaining"] = gift.remaining if gift else 0
             entry["bonusAvailable"] = gift is not None and gift.remaining > 0
             release = domain.next_bonus_release(item, gift_releases)
@@ -347,8 +349,8 @@ class OrderService:
             "paymentDueBy": _iso(order.payment_due_by),
             "readyBy": _iso(order.ready_estimate),
             "createdAt": _iso(order.created_at),
-            "lines": [{"itemId": l.item_id, "qty": l.qty, "unitPrice": _money(l.unit_price)}
-                      for l in order.lines],
+            "lines": [{"itemId": l.item_id, "qty": l.qty, "unitPrice": _money(l.unit_price),
+                       "choices": l.choices} for l in order.lines],
             "claimedUnits": [{"itemId": c.item_id, "batchId": c.batch_id, "qty": c.qty}
                              for c in order.claims],
             "bonus": [{"comboId": b.combo_id, "included": b.included,

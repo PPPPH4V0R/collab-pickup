@@ -13,20 +13,24 @@ USERS = [("u-alice", "alice", "customer"),
          ("u-bob", "bob", "customer"),
          ("u-staff", "staff", "staff")]
 
-# id, name, kind, price, limited, per_order_limit
-ITEMS = [("burger-hero", "Hero Burger", "single", "14.00", True, 2),
-         ("drink-blue-soda", "Blue Soda", "single", "5.50", True, None),
-         ("fries", "Fries", "single", "4.50", False, None),
-         ("combo-hero-set", "Hero Set (burger + soda)", "combo", "19.00", False, None)]
+# id, name, kind, price, limited, per_order_limit, category
+ITEMS = [("burger-hero", "Hero Burger", "single", "14.00", True, 2, "food"),
+         ("drink-blue-soda", "Blue Soda", "single", "5.50", True, None, "drink"),
+         ("drink-lemonade", "Lemonade", "single", "6.00", True, None, "drink"),
+         ("fries", "Fries", "single", "4.50", False, None, "food"),
+         ("combo-hero-set", "Hero Set (burger + drink)", "combo", "19.00", False, None, "other")]
 
-COMBO_COMPONENTS = [("combo-hero-set", "burger-hero", 1),
-                    ("combo-hero-set", "drink-blue-soda", 1)]
+# combo, item, qty, slot (None = fixed). The item in a slot is its default.
+COMBO_COMPONENTS = [("combo-hero-set", "burger-hero", 1, None),
+                    ("combo-hero-set", "drink-blue-soda", 1, "drink")]
+COMBO_OPTIONS = [("combo-hero-set", "drink", "drink-lemonade")]   # or a Lemonade instead
 
 # Release times are relative to "now" so the demo looks the same at any
 # time of day: one burger batch is already on sale, the second is not.
 BATCHES = [("b-burger-1", "burger-hero", "-1 hour", 10),
            ("b-burger-2", "burger-hero", "+1 day", 6),
-           ("b-soda-1", "drink-blue-soda", "-1 hour", 10)]
+           ("b-soda-1", "drink-blue-soda", "-1 hour", 10),
+           ("b-lemonade-1", "drink-lemonade", "-1 hour", 10)]
 
 BONUS_GIFTS = [("combo-hero-set", 3)]       # 3 coasters for the Hero Set
 GIFT_RELEASES = [("combo-hero-set", "+1 day", 3)]   # 3 more coasters tomorrow
@@ -37,22 +41,28 @@ def reset(engine):
         conn.execute(text(
             "TRUNCATE users, items, combo_components, batches, bonus_gifts,"
             " orders, order_lines, order_claims, order_bonuses,"
-            " idempotency_records, waitlist_entries, outbox, bonus_gift_releases"
+            " idempotency_records, waitlist_entries, outbox, bonus_gift_releases,"
+            " combo_options, order_rules"
             " RESTART IDENTITY CASCADE"))
         password_hash = hash_password(DEMO_PASSWORD)
         for user_id, username, role in USERS:
             conn.execute(text("INSERT INTO users (id, username, password_hash, role)"
                               " VALUES (:id, :u, :h, :r)"),
                          {"id": user_id, "u": username, "h": password_hash, "r": role})
-        for item_id, name, kind, price, limited, limit in ITEMS:
-            conn.execute(text("INSERT INTO items (id, name, kind, price, limited, per_order_limit)"
-                              " VALUES (:id, :n, :k, :p, :l, :lim)"),
+        for item_id, name, kind, price, limited, limit, category in ITEMS:
+            conn.execute(text("INSERT INTO items (id, name, kind, price, limited,"
+                              " per_order_limit, category)"
+                              " VALUES (:id, :n, :k, :p, :l, :lim, :cat)"),
                          {"id": item_id, "n": name, "k": kind, "p": price,
-                          "l": limited, "lim": limit})
-        for combo_id, item_id, qty in COMBO_COMPONENTS:
-            conn.execute(text("INSERT INTO combo_components (combo_id, item_id, qty)"
-                              " VALUES (:c, :i, :q)"),
-                         {"c": combo_id, "i": item_id, "q": qty})
+                          "l": limited, "lim": limit, "cat": category})
+        for combo_id, item_id, qty, slot in COMBO_COMPONENTS:
+            conn.execute(text("INSERT INTO combo_components (combo_id, item_id, qty, slot)"
+                              " VALUES (:c, :i, :q, :s)"),
+                         {"c": combo_id, "i": item_id, "q": qty, "s": slot})
+        for combo_id, slot, item_id in COMBO_OPTIONS:
+            conn.execute(text("INSERT INTO combo_options (combo_id, slot, item_id)"
+                              " VALUES (:c, :s, :i)"),
+                         {"c": combo_id, "s": slot, "i": item_id})
         for batch_id, item_id, offset, quantity in BATCHES:
             conn.execute(text("INSERT INTO batches (id, item_id, release_at, quantity, remaining)"
                               " VALUES (:id, :i, now() + CAST(:off AS interval), :q, :q)"),
@@ -68,5 +78,5 @@ def reset(engine):
 
 if __name__ == "__main__":
     reset(create_engine(settings.database_url))
-    print("Demo data loaded: users alice, bob (customers) and staff; "
+    print("Demo data loaded: users alice, bob (customers) and staff; Lemonade; "
           "Hero Burger, Blue Soda, Fries, Hero Set with 3 bonus gifts.")

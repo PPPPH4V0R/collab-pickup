@@ -67,6 +67,11 @@ async function api(method, path, { body, headers } = {}) {
 
 // ---------- small helpers for the pages ----------
 
+// What was chosen for a combo line, e.g. " · Lemonade" (nothing for the defaults).
+function choiceText(choices, nameOf) {
+  return Object.values(choices || {}).map(id => ` · ${esc(nameOf(id))}`).join("");
+}
+
 // Text from the server goes through esc() before it is put into HTML.
 function esc(value) {
   return String(value).replace(/[&<>"']/g,

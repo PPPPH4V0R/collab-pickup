@@ -4,6 +4,7 @@
 
 let menu = [];                                   // items from GET /menu
 const cart = JSON.parse(sessionStorage.getItem("cart") || "{}");   // itemId -> qty
+const cartChoices = JSON.parse(sessionStorage.getItem("cartChoices") || "{}");
 const resultBox = document.getElementById("result");
 const claimId = new URLSearchParams(location.search).get("claim");
 
@@ -31,7 +32,7 @@ async function showSummary() {
     const gift = item.kind !== "combo" ? ""
       : item.bonusAvailable ? `<div class="gift ok">Comes with a bonus gift</div>`
       : `<div class="gift out">Bonus gifts have run out</div>`;
-    return `<li><span>${cart[id]} × ${esc(item.name)}${gift}</span>` +
+    return `<li><span>${cart[id]} × ${esc(item.name)}${choiceText(cartChoices[id], itemName)}${gift}</span>` +
            `<span>$${lineTotal.toFixed(2)}</span></li>`;
   }).join("");
   document.getElementById("total").textContent = `CAD ${total.toFixed(2)}`;
@@ -71,7 +72,10 @@ document.getElementById("place").addEventListener("click", async () => {
   const button = document.getElementById("place");
   button.disabled = true;
   hideAlert(resultBox);
-  const lines = Object.keys(cart).map(itemId => ({ itemId, qty: cart[itemId] }));
+  // A line only carries choices when one differs from the default.
+  const lines = Object.keys(cart).map(itemId => cartChoices[itemId]
+    ? { itemId, qty: cart[itemId], choices: cartChoices[itemId] }
+    : { itemId, qty: cart[itemId] });
   const r = claimId
     ? await api("POST", `/waitlist/${encodeURIComponent(claimId)}/claim`)
     : await api("POST", "/orders", {
@@ -83,7 +87,10 @@ document.getElementById("place").addEventListener("click", async () => {
     button.disabled = false;
     return;
   }
-  if (!claimId) sessionStorage.removeItem("cart");
+  if (!claimId) {
+    sessionStorage.removeItem("cart");
+    sessionStorage.removeItem("cartChoices");
+  }
   waitForPayment(r.data.orderId);
 });
 

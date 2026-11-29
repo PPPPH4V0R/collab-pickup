@@ -3,6 +3,8 @@
 
 let menu = [];             // items from GET /menu
 let cart = JSON.parse(sessionStorage.getItem("cart") || "{}");   // itemId -> quantity
+// A combo's choices, only where they differ from the default: itemId -> {slot: itemId}
+let cartChoices = JSON.parse(sessionStorage.getItem("cartChoices") || "{}");
 
 const resultBox = document.getElementById("result");
 
@@ -78,6 +80,7 @@ function renderMenu() {
         ${singleNextBatch(item)}
         ${parts ? `<div class="facts">${parts}</div>` : ""}
         ${giftText(item)}
+        ${choiceSelects(item)}
         ${waitlistControls(item)}
         <div class="stepper">
           <button class="secondary" data-step="-1" data-item="${esc(item.id)}" ${soldOut ? "disabled" : ""}>−</button>
@@ -153,8 +156,36 @@ document.getElementById("held").addEventListener("click", event => {
 });
 
 document.getElementById("menu").addEventListener("change", event => {
-  if (event.target.dataset.qty) setQty(event.target.dataset.qty, Number(event.target.value));
+  const box = event.target;
+  if (box.dataset.qty) setQty(box.dataset.qty, Number(box.value));
+  if (box.dataset.slot) chooseItem(box.dataset.combo, box.dataset.slot, box.value);
 });
+
+// ---------- combo choices ----------
+
+// One select per slot of a combo (e.g. the drink), set to the default.
+function choiceSelects(item) {
+  return (item.choices || []).map(c => {
+    const picked = (cartChoices[item.id] || {})[c.slot] || c.default;
+    return `<label class="choice">${esc(c.slot[0].toUpperCase() + c.slot.slice(1))}
+      <select data-combo="${esc(item.id)}" data-slot="${esc(c.slot)}">${c.options.map(o =>
+        `<option value="${esc(o)}" ${o === picked ? "selected" : ""}>${esc(itemName(o))}</option>`
+      ).join("")}</select></label>`;
+  }).join("");
+}
+
+// Remember only choices that differ from the default, so an order without
+// changes is the same request as before choices existed.
+function chooseItem(comboId, slot, itemId) {
+  const combo = menu.find(i => i.id === comboId);
+  const choices = { ...(cartChoices[comboId] || {}) };
+  if (combo.choices.find(c => c.slot === slot).default === itemId) delete choices[slot];
+  else choices[slot] = itemId;
+  if (Object.keys(choices).length) cartChoices[comboId] = choices;
+  else delete cartChoices[comboId];
+  saveCart();
+  renderCart();
+}
 
 function setQty(itemId, qty) {
   qty = Math.max(0, Math.min(50, Math.floor(qty) || 0));
@@ -167,6 +198,7 @@ function setQty(itemId, qty) {
 // The cart lives in sessionStorage so the checkout page can read it.
 function saveCart() {
   sessionStorage.setItem("cart", JSON.stringify(cart));
+  sessionStorage.setItem("cartChoices", JSON.stringify(cartChoices));
 }
 
 // ---------- cart ----------
@@ -180,7 +212,8 @@ function renderCart() {
         const item = menu.find(i => i.id === id);
         const lineTotal = item ? Number(item.price) * cart[id] : 0;
         total += lineTotal;
-        return `<li><span>${cart[id]} × ${esc(itemName(id))}</span><span>$${lineTotal.toFixed(2)}</span></li>`;
+        return `<li><span>${cart[id]} × ${esc(itemName(id))}${choiceText(cartChoices[id], itemName)}</span>` +
+               `<span>$${lineTotal.toFixed(2)}</span></li>`;
       }).join("");
   document.getElementById("cart-total").textContent = `CAD ${total.toFixed(2)}`;
   document.getElementById("place").disabled = ids.length === 0;
@@ -188,6 +221,7 @@ function renderCart() {
 
 document.getElementById("clear").addEventListener("click", () => {
   cart = {};
+  cartChoices = {};
   saveCart();
   renderMenu();
   renderCart();
@@ -270,7 +304,7 @@ function orderCard(o) {
       </div>
       <div class="order-body">
         <div><h4>Items</h4><ul>${o.lines.map(l =>
-          `<li>${l.qty} × ${esc(itemName(l.itemId))}</li>`).join("")}</ul></div>
+          `<li>${l.qty} × ${esc(itemName(l.itemId))}${choiceText(l.choices, itemName)}</li>`).join("")}</ul></div>
         ${gift ? `<div><h4>Bonus gift</h4>${gift}</div>` : ""}
         ${pending ? `<div><h4>Pay by</h4>${esc(formatTime(o.paymentDueBy))}</div>` : ""}
         ${["PENDING_PAYMENT", "PAID", "PREPARING"].includes(o.status)

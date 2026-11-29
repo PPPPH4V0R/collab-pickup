@@ -153,7 +153,7 @@ password `collab123`. It is demo data, set in `seed.py`; the real secrets
 (the database password and `JWT_SECRET`) stay in `.env`.
 Demo menu: Hero Burger (limited, max 2 per order; 10 on sale now, 6 more in a
 batch that opens tomorrow), Blue Soda (limited, 10), Fries (unlimited), and
-the Hero Set combo (burger + soda) with 3 bonus gifts and 3 more scheduled for
+the Hero Set combo (burger + Blue Soda or Lemonade) with 3 bonus gifts and 3 more scheduled for
 tomorrow.
 
 ### 5. Run it: three processes and the database

@@ -1,0 +1,31 @@
+Contract compatibility: Milestone (f255bfe) -> current openapi.json
+  operations: 12 then, 19 now
+
+Breaking changes: 0
+  none
+
+Added (backward-compatible): 22
+  + operation POST /items/{item_id}/waitlist
+  + operation GET /staff/orders
+  + operation GET /staff/orders-needing-attention
+  + operation POST /staff/orders/{order_id}/advance
+  + operation GET /waitlist
+  + operation DELETE /waitlist/{entry_id}
+  + operation POST /waitlist/{entry_id}/claim
+  + BonusGiftsRequest.releaseAt (optional)
+  + MenuItem.choices (optional)
+  + MenuItem.nextBonusGifts (optional)
+  + MenuItem.nextRelease (optional)
+  + MenuResponse.readyIfOrderedNow (required)
+  + OrderLineIn.choices (optional)
+  + OrderLineOut.choices (optional)
+  + OrderResponse.readyBy (required)
+  + schema AttentionListResponse
+  + schema AttentionOrder
+  + schema ComboChoice
+  + schema StaffOrder
+  + schema StaffOrderListResponse
+  + schema WaitlistEntryOut
+  + schema WaitlistResponse
+
+RESULT: BACKWARD-COMPATIBLE -- every Milestone request and response still works

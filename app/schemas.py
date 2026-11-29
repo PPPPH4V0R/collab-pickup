@@ -1,7 +1,7 @@
 # Request and response shapes of the contract. FastAPI turns these
 # Pydantic models into the JSON Schemas of openapi.json, and rejects a
 # request that does not match them before any of our code runs.
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
 # Item ids, order ids and usernames are short slugs. Saying so in the
@@ -56,6 +56,13 @@ class ComboComponent(BaseModel):
     qty: int
 
 
+class ComboChoice(BaseModel):
+    slot: str = Field(examples=["drink"])
+    default: str = Field(description="Used when an order line does not choose.",
+                         examples=["drink-blue-soda"])
+    options: list[str] = Field(description="The items allowed in this slot, the default first.")
+
+
 class MenuItem(BaseModel):
     id: str
     name: str
@@ -67,6 +74,8 @@ class MenuItem(BaseModel):
         "A single item: when its next batch goes on sale. A combo: when its next "
         "bonus gifts are released. Null if nothing is scheduled."))
     components: list[ComboComponent] | None = None
+    choices: list[ComboChoice] | None = Field(default=None, description=(
+        "A combo: the slots where the customer may choose an item."))
     bonusRemaining: int | None = None
     bonusAvailable: bool | None = None
     nextBonusGifts: int | None = Field(default=None, description=(
@@ -81,9 +90,16 @@ class MenuResponse(BaseModel):
 
 # ---------- orders ----------
 
+ChoiceId = Annotated[str, Field(pattern=ID_PATTERN)]
+
+
 class OrderLineIn(BaseModel):
     itemId: str = Field(pattern=ID_PATTERN, examples=["combo-hero-set"])
     qty: int = Field(ge=1, le=50)
+    choices: dict[ChoiceId, ChoiceId] | None = Field(default=None, max_length=5, description=(
+        "Optional, for a combo: slot -> chosen item, e.g. {\"drink\": \"drink-lemonade\"}. "
+        "A slot left out gets its default item; a line without choices orders the defaults."),
+        examples=[{"drink": "drink-lemonade"}])
 
 
 class PlaceOrderRequest(BaseModel):
@@ -94,6 +110,7 @@ class OrderLineOut(BaseModel):
     itemId: str
     qty: int
     unitPrice: str
+    choices: dict[str, str] | None = Field(default=None, description="As ordered; null = defaults.")
 
 
 class ClaimedUnit(BaseModel):

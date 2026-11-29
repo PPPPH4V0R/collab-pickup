@@ -74,12 +74,19 @@ class PostgresUnitOfWork(UnitOfWork):
     def load_items(self):
         """Every menu entry, with each combo's components. Returns {id: Item}."""
         items = {}
-        for r in self._run("SELECT id, name, kind, price, limited, per_order_limit"
+        for r in self._run("SELECT id, name, kind, price, limited, per_order_limit, category"
                            " FROM items ORDER BY kind DESC, id").mappings():
             items[r["id"]] = Item(r["id"], r["name"], r["kind"], r["price"],
-                                  r["limited"], r["per_order_limit"])
-        for r in self._run("SELECT combo_id, item_id, qty FROM combo_components").mappings():
-            items[r["combo_id"]].components[r["item_id"]] = r["qty"]
+                                  r["limited"], r["per_order_limit"], category=r["category"])
+        for r in self._run("SELECT combo_id, item_id, qty, slot FROM combo_components"
+                           " ORDER BY combo_id, item_id").mappings():
+            combo = items[r["combo_id"]]
+            combo.components[r["item_id"]] = r["qty"]
+            if r["slot"]:
+                combo.choices[r["slot"]] = [r["item_id"]]          # the default comes first
+        for r in self._run("SELECT combo_id, slot, item_id FROM combo_options"
+                           " ORDER BY combo_id, slot, item_id").mappings():
+            items[r["combo_id"]].choices[r["slot"]].append(r["item_id"])
         return items
 
     def load_released_batches(self, item_ids, lock):
@@ -140,11 +147,12 @@ class PostgresUnitOfWork(UnitOfWork):
         # The primary key decides between two staff adding the same id at
         # once, like the username on sign-up: 0 rows = taken, never a 500.
         inserted = self._run(
-            "INSERT INTO items (id, name, kind, price, limited, per_order_limit)"
-            " VALUES (:id, :name, :kind, :price, :limited, :limit)"
+            "INSERT INTO items (id, name, kind, price, limited, per_order_limit, category)"
+            " VALUES (:id, :name, :kind, :price, :limited, :limit, :category)"
             " ON CONFLICT (id) DO NOTHING",
             {"id": item.id, "name": item.name, "kind": item.kind, "price": item.price,
-             "limited": item.limited, "limit": item.per_order_limit}).rowcount
+             "limited": item.limited, "limit": item.per_order_limit,
+             "category": item.category}).rowcount
         if inserted == 0:
             return False
         for part_id, qty in item.components.items():
@@ -207,9 +215,10 @@ class PostgresUnitOfWork(UnitOfWork):
                    "due": order.payment_due_by, "at": order.created_at,
                    "ready": order.ready_estimate})
         for line in order.lines:
-            self._run("INSERT INTO order_lines (order_id, item_id, qty, unit_price)"
-                      " VALUES (:o, :i, :q, :p)",
-                      {"o": order.id, "i": line.item_id, "q": line.qty, "p": line.unit_price})
+            self._run("INSERT INTO order_lines (order_id, item_id, qty, unit_price, choices)"
+                      " VALUES (:o, :i, :q, :p, CAST(:ch AS jsonb))",
+                      {"o": order.id, "i": line.item_id, "q": line.qty, "p": line.unit_price,
+                       "ch": json.dumps(line.choices) if line.choices else None})
         for claim in order.claims:
             self._run("INSERT INTO order_claims (order_id, batch_id, item_id, qty)"
                       " VALUES (:o, :b, :i, :q)",
@@ -242,8 +251,9 @@ class PostgresUnitOfWork(UnitOfWork):
 
     def _to_order(self, row):
         p = {"o": row["id"]}
-        lines = [OrderLine(r["item_id"], r["qty"], r["unit_price"]) for r in self._run(
-            "SELECT item_id, qty, unit_price FROM order_lines WHERE order_id = :o ORDER BY id",
+        lines = [OrderLine(r["item_id"], r["qty"], r["unit_price"], r["choices"]) for r in self._run(
+            "SELECT item_id, qty, unit_price, choices FROM order_lines WHERE order_id = :o"
+            " ORDER BY id",
             p).mappings()]
         claims = [Claim(r["batch_id"], r["item_id"], r["qty"]) for r in self._run(
             "SELECT batch_id, item_id, qty FROM order_claims WHERE order_id = :o ORDER BY id",

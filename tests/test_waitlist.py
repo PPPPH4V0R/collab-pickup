@@ -136,7 +136,8 @@ def test_claimed_unit_becomes_a_paid_order(shop):
     entry = shop.service.join_waitlist("u-bob", "burger-hero")
     shop.service.cancel_order("u-alice", shop.orders[0])
     order = shop.service.claim_offer("u-bob", int(entry["entryId"]))
-    assert order["lines"] == [{"itemId": "burger-hero", "qty": 1, "unitPrice": "14.00"}]
+    assert order["lines"] == [{"itemId": "burger-hero", "qty": 1, "unitPrice": "14.00",
+                              "choices": None}]
     shop.run_until_quiet()                                   # the worker charges it
     assert shop.service.get_order("u-bob", order["orderId"])["status"] == "PAID"
     assert burgers_on_sale(shop) == 0

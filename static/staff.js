@@ -71,7 +71,7 @@ async function loadQueue() {
       <tr>
         <td>${esc(formatTime(o.createdAt))}</td>
         <td>${esc(o.customer)}</td>
-        <td>${o.lines.map(l => `${l.qty} × ${esc(itemName(l.itemId))}`).join("<br>")}</td>
+        <td>${o.lines.map(l => `${l.qty} × ${esc(itemName(l.itemId))}${choiceText(l.choices, itemName)}`).join("<br>")}</td>
         <td>${gifts ? `<span class="pill brand">Give ${gifts} bonus gift${gifts > 1 ? "s" : ""}</span>` : "—"}</td>
         <td>${esc(formatClock(o.readyBy))}</td>
         <td><span class="pill ${step.pill}">${step.label}</span></td>
