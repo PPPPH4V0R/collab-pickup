@@ -1270,7 +1270,7 @@
           "staff"
         ],
         "summary": "Add Bonus Gifts",
-        "description": "Add bonus gifts to a combo.",
+        "description": "Add bonus gifts to a combo, now or (with releaseAt) at a later time.",
         "operationId": "add_bonus_gifts_items__item_id__bonus_gifts_post",
         "security": [
           {
@@ -1550,6 +1550,19 @@
             "maximum": 1000.0,
             "minimum": 1.0,
             "title": "Quantity"
+          },
+          "releaseAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Releaseat",
+            "description": "Optional, with a time zone. Leave it out (or give a past time) to add the gifts now; a later time schedules them."
           }
         },
         "type": "object",
@@ -1762,7 +1775,7 @@
               }
             ],
             "title": "Nextrelease",
-            "description": "When more goes on sale (for a sold-out combo: when it can be sold again); null if no batch is coming."
+            "description": "A single item: when its next batch goes on sale. A combo: when its next bonus gifts are released. Null if nothing is scheduled."
           },
           "components": {
             "anyOf": [
@@ -1799,6 +1812,18 @@
               }
             ],
             "title": "Bonusavailable"
+          },
+          "nextBonusGifts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextbonusgifts",
+            "description": "A combo: how many bonus gifts its next release adds."
           }
         },
         "type": "object",

@@ -3,8 +3,8 @@
 # database transaction, held on one pooled connection.
 import json
 from sqlalchemy import create_engine, text
-from app.domain import (Item, Batch, BonusStock, Order, OrderLine, Claim, Bonus, OutboxEntry,
-                        WaitlistEntry)
+from app.domain import (Item, Batch, BonusStock, BonusRelease, Order, OrderLine, Claim, Bonus,
+                        OutboxEntry, WaitlistEntry)
 from app.repository import DuplicateRequest, Repository, UnitOfWork
 
 
@@ -163,6 +163,39 @@ class PostgresUnitOfWork(UnitOfWork):
                          " WHERE combo_id = :c RETURNING remaining",
                          {"n": quantity, "c": combo_id}).scalar()
 
+    def add_bonus_release(self, release):
+        release.id = self._run(
+            "INSERT INTO bonus_gift_releases (combo_id, release_at, quantity)"
+            " VALUES (:c, :at, :q) RETURNING id",
+            {"c": release.combo_id, "at": release.release_at, "q": release.quantity}).scalar()
+
+    def pending_bonus_releases(self, combo_ids):
+        rows = self._run("SELECT id, combo_id, release_at, quantity, released_at"
+                         " FROM bonus_gift_releases"
+                         " WHERE combo_id = ANY(:ids) AND released_at IS NULL"
+                         " ORDER BY release_at, id", {"ids": list(combo_ids)}).mappings()
+        return [BonusRelease(**r) for r in rows]
+
+    def due_bonus_release_ids(self, now):
+        return list(self._run("SELECT id FROM bonus_gift_releases"
+                              " WHERE released_at IS NULL AND release_at <= :now ORDER BY id",
+                              {"now": now}).scalars())
+
+    def release_bonus_gifts(self, release_id, now):
+        # Marking it released first locks the row: a second worker's UPDATE
+        # waits, then finds released_at set and changes 0 rows, so the gifts
+        # are added once. The gifts go in with the same one-statement UPDATE
+        # as a staff top-up: an order holding the gift row makes it wait, and
+        # no count is lost.
+        row = self._run("UPDATE bonus_gift_releases SET released_at = :now"
+                        " WHERE id = :id AND released_at IS NULL"
+                        " RETURNING id, combo_id, release_at, quantity, released_at",
+                        {"now": now, "id": release_id}).mappings().first()
+        if row is None:
+            return None
+        self.add_bonus_gifts(row["combo_id"], row["quantity"])
+        return BonusRelease(**row)
+
     # ---------- orders ----------
 
     def add_order(self, order):
@@ -286,10 +319,14 @@ class PostgresUnitOfWork(UnitOfWork):
     WAITLIST_COLUMNS = "id, item_id, user_id, status, created_at, batch_id, offer_expires_at"
 
     def add_waitlist_entry(self, entry):
-        # UNIQUE (item_id, user_id) decides between two joins at once.
+        # The unique index on OPEN entries (WAITING, OFFERED) decides between
+        # two joins at once; a closed entry (LEFT, CLAIMED, LAPSED) does not
+        # count, so a customer can join again later.
         entry.id = self._run(
             "INSERT INTO waitlist_entries (item_id, user_id, status, created_at)"
-            " VALUES (:i, :u, :s, :at) ON CONFLICT (item_id, user_id) DO NOTHING RETURNING id",
+            " VALUES (:i, :u, :s, :at)"
+            " ON CONFLICT (item_id, user_id) WHERE status IN ('WAITING', 'OFFERED')"
+            " DO NOTHING RETURNING id",
             {"i": entry.item_id, "u": entry.user_id, "s": entry.status,
              "at": entry.created_at}).scalar()
         return entry.id is not None

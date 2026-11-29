@@ -184,3 +184,26 @@ def test_cannot_claim_or_leave_someone_elses_entry(shop):
         shop.service.claim_offer("u-alice", int(entry["entryId"]))
     with pytest.raises(domain.WaitlistEntryNotFound):
         shop.service.leave_waitlist("u-alice", int(entry["entryId"]))
+
+
+# ---------- joining again ----------
+
+def test_can_join_again_after_leaving(shop):
+    entry = shop.service.join_waitlist("u-bob", "burger-hero")
+    shop.service.leave_waitlist("u-bob", int(entry["entryId"]))
+    again = shop.service.join_waitlist("u-bob", "burger-hero")
+    assert again["status"] == "WAITING" and again["entryId"] != entry["entryId"]
+
+
+def test_can_join_again_after_claiming(shop):
+    entry = shop.service.join_waitlist("u-bob", "burger-hero")
+    shop.service.cancel_order("u-alice", shop.orders[0])
+    shop.service.claim_offer("u-bob", int(entry["entryId"]))
+    assert shop.service.join_waitlist("u-bob", "burger-hero")["status"] == "WAITING"
+
+
+def test_cannot_join_while_holding_a_unit(shop):
+    shop.service.join_waitlist("u-bob", "burger-hero")
+    shop.service.cancel_order("u-alice", shop.orders[0])        # bob's entry is OFFERED
+    with pytest.raises(domain.AlreadyOnWaitlist):
+        shop.service.join_waitlist("u-bob", "burger-hero")

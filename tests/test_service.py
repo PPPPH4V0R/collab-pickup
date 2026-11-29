@@ -172,10 +172,12 @@ def test_cancelling_an_unpaid_order_queues_no_refund(service):
     assert [e["kind"] for e in outbox()] == ["CHARGE"]
 
 
-def test_menu_shows_when_the_next_batch_opens(service):
+def test_menu_shows_the_next_batch_and_the_next_gifts(service):
     menu = {i["id"]: i for i in service.get_menu()["items"]}
     tomorrow = datetime.fromisoformat(menu["burger-hero"]["nextRelease"])
     assert timedelta(hours=23) < tomorrow - datetime.now(timezone.utc) < timedelta(hours=25)
-    assert menu["combo-hero-set"]["nextRelease"] == menu["burger-hero"]["nextRelease"]
+    gifts_tomorrow = datetime.fromisoformat(menu["combo-hero-set"]["nextRelease"])
+    assert timedelta(hours=23) < gifts_tomorrow - datetime.now(timezone.utc) < timedelta(hours=25)
+    assert menu["combo-hero-set"]["nextBonusGifts"] == 3           # seed: 3 gifts tomorrow
     assert menu["drink-blue-soda"]["nextRelease"] is None       # no soda batch coming
     assert menu["fries"]["nextRelease"] is None                 # unlimited

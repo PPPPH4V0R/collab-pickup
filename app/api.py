@@ -202,5 +202,5 @@ def orders_needing_attention(user: User = Depends(require_role("staff"))):
 def add_bonus_gifts(body: schemas.BonusGiftsRequest,
                     item_id: str = Path(pattern=schemas.ID_PATTERN),
                     user: User = Depends(require_role("staff"))):
-    """Add bonus gifts to a combo."""
-    return service.add_bonus_gifts(item_id, body.quantity)
+    """Add bonus gifts to a combo, now or (with releaseAt) at a later time."""
+    return service.add_bonus_gifts(item_id, body.quantity, body.releaseAt)

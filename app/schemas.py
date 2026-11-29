@@ -64,11 +64,13 @@ class MenuItem(BaseModel):
     perOrderLimit: int | None
     available: int | None = Field(description="Units on sale now; null = unlimited.")
     nextRelease: str | None = Field(default=None, description=(
-        "When more goes on sale (for a sold-out combo: when it can be sold again); "
-        "null if no batch is coming."))
+        "A single item: when its next batch goes on sale. A combo: when its next "
+        "bonus gifts are released. Null if nothing is scheduled."))
     components: list[ComboComponent] | None = None
     bonusRemaining: int | None = None
     bonusAvailable: bool | None = None
+    nextBonusGifts: int | None = Field(default=None, description=(
+        "A combo: how many bonus gifts its next release adds."))
 
 
 class MenuResponse(BaseModel):
@@ -168,6 +170,9 @@ class NewItemRequest(BaseModel):
 
 class BonusGiftsRequest(BaseModel):
     quantity: int = Field(ge=1, le=1000)
+    releaseAt: AwareDatetime | None = Field(default=None, description=(
+        "Optional, with a time zone. Leave it out (or give a past time) to add the "
+        "gifts now; a later time schedules them."))
 
 
 class WaitlistEntryOut(BaseModel):

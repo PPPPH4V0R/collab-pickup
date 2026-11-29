@@ -206,6 +206,13 @@ def test_staff_advancing_an_unknown_order_gives_404():
     assert_error_shape(response, "ORDER_NOT_FOUND")
 
 
+def test_scheduled_gifts_need_a_time_zone():
+    response = client.post("/items/combo-hero-set/bonus-gifts", headers=STAFF,
+                           json={"quantity": 3, "releaseAt": "2026-12-01T14:00:00"})
+    assert response.status_code == 400
+    assert_error_shape(response, "VALIDATION_ERROR")
+
+
 # ---------- waitlist ----------
 
 def test_staff_cannot_use_the_waitlist():

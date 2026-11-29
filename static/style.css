@@ -223,7 +223,7 @@ label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 4px;
 
 .item-card .gift.ok { color: var(--ok); font-weight: 600; }
 .item-card .gift.out { color: var(--warn); font-weight: 600; }
-.item-card .next-batch { color: var(--muted); font-size: 0.88rem; }
+.item-card .next-batch { color: var(--muted); font-size: 0.88rem; font-weight: 400; }
 .item-card .countdown { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); }
 
 .stepper { display: flex; align-items: center; gap: 6px; margin-top: auto; }
@@ -284,6 +284,7 @@ table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 th, td { text-align: left; padding: 9px 7px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 th { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 td.num, th.num { text-align: right; }
+td .next-gifts { display: block; white-space: normal; min-width: 72px; }   /* staff: scheduled gifts */
 td:first-child { white-space: normal; min-width: 150px; }     /* names and combo contents may wrap */
 
 .two-col { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 20px; align-items: start; }

@@ -23,6 +23,7 @@ class MemoryRepository(Repository):
             "outcomes": {},              # (user_id, key) -> (request_hash, outcome)
             "outbox": {},                # entry id -> OutboxEntry
             "waitlist": {},              # entry id -> WaitlistEntry
+            "gift_releases": {},         # release id -> BonusRelease
         }
 
     def unit_of_work(self):
@@ -114,6 +115,28 @@ class MemoryUnitOfWork(UnitOfWork):
         self.data["bonus"][combo_id].remaining += quantity
         return self.data["bonus"][combo_id].remaining
 
+    def add_bonus_release(self, release):
+        release.id = len(self.data["gift_releases"]) + 1
+        self.data["gift_releases"][release.id] = copy.deepcopy(release)
+
+    def pending_bonus_releases(self, combo_ids):
+        wanted = set(combo_ids)
+        pending = [r for r in self.data["gift_releases"].values()
+                   if r.combo_id in wanted and r.released_at is None]
+        return copy.deepcopy(sorted(pending, key=lambda r: (r.release_at, r.id)))
+
+    def due_bonus_release_ids(self, now):
+        return sorted(r.id for r in self.data["gift_releases"].values()
+                      if r.released_at is None and r.release_at <= now)
+
+    def release_bonus_gifts(self, release_id, now):
+        release = self.data["gift_releases"][release_id]
+        if release.released_at is not None:
+            return None
+        release.released_at = now
+        self.add_bonus_gifts(release.combo_id, release.quantity)
+        return copy.deepcopy(release)
+
     # ---------- orders ----------
 
     def add_order(self, order):
@@ -179,7 +202,7 @@ class MemoryUnitOfWork(UnitOfWork):
 
     def add_waitlist_entry(self, entry):
         if any(e.item_id == entry.item_id and e.user_id == entry.user_id
-               for e in self.data["waitlist"].values()):
+               and e.status in (WAITING, OFFERED) for e in self.data["waitlist"].values()):
             return False
         entry.id = len(self.data["waitlist"]) + 1
         self.data["waitlist"][entry.id] = copy.deepcopy(entry)

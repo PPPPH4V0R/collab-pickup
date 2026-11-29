@@ -99,6 +99,24 @@ class UnitOfWork(ABC):
         """Add gifts in one atomic step (no read-then-write, so a concurrent
         order cannot be lost). Returns the new remaining count."""
 
+    @abstractmethod
+    def add_bonus_release(self, release):
+        """Save a scheduled BonusRelease (sets release.id)."""
+
+    @abstractmethod
+    def pending_bonus_releases(self, combo_ids):
+        """Releases of these combos not made yet, earliest first."""
+
+    @abstractmethod
+    def due_bonus_release_ids(self, now):
+        """Ids of releases whose time has come and that are not made yet."""
+
+    @abstractmethod
+    def release_bonus_gifts(self, release_id, now):
+        """Make one release, exactly once: mark it released and add its gifts
+        to the combo's count in one atomic step. Returns the BonusRelease, or
+        None if it was already released (by another worker)."""
+
     # ---------- orders ----------
 
     @abstractmethod
@@ -163,7 +181,8 @@ class UnitOfWork(ABC):
     @abstractmethod
     def add_waitlist_entry(self, entry):
         """Insert it and set entry.id; returns False (and inserts nothing) if
-        this customer already has an entry for this item."""
+        this customer already has an open (WAITING or OFFERED) entry for
+        this item, also one inserted by a concurrent transaction."""
 
     @abstractmethod
     def find_waitlist_entry(self, entry_id, user_id=None, lock=False):

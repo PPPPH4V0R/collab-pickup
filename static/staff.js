@@ -25,7 +25,8 @@ async function loadInventory() {
       <td class="num">${i.perOrderLimit ?? "—"}</td>
       <td class="num">${i.available === null ? "—"
             : i.available === 0 ? `<span class="pill err">Sold out</span>` : i.available}</td>
-      <td class="num">${i.kind === "combo" ? i.bonusRemaining : "—"}</td>
+      <td class="num">${i.kind !== "combo" ? "—" : i.bonusRemaining}${i.nextBonusGifts
+          ? `<span class="next-gifts muted small">+${i.nextBonusGifts} ${esc(formatWhen(i.nextRelease))}</span>` : ""}</td>
     </tr>`).join("");
   fillSelect("batch-item", menu.filter(i => i.kind === "single" && i.available !== null));
   fillSelect("gifts-combo", menu.filter(i => i.kind === "combo"));
@@ -155,9 +156,15 @@ document.getElementById("batch-form").addEventListener("submit", event => {
 document.getElementById("gifts-form").addEventListener("submit", event => {
   event.preventDefault();
   const comboId = document.getElementById("gifts-combo").value;
+  const quantity = Number(document.getElementById("gifts-quantity").value);
+  const local = document.getElementById("gifts-release").value;      // empty = now
+  const releaseAt = local ? new Date(local) : null;
+  const later = releaseAt && releaseAt > new Date();
   submit(event.submitter, "POST", `/items/${encodeURIComponent(comboId)}/bonus-gifts`, {
-    quantity: Number(document.getElementById("gifts-quantity").value),
-  }, c => `${c.name} now has ${c.bonusRemaining} bonus gifts.`);
+    quantity,
+    ...(releaseAt ? { releaseAt: releaseAt.toISOString() } : {}),
+  }, c => later ? `${quantity} bonus gifts for ${c.name} arrive ${formatWhen(releaseAt.toISOString())}.`
+                : `${c.name} now has ${c.bonusRemaining} bonus gifts.`);
 });
 
 // ---------- new item and new combo ----------

@@ -68,7 +68,8 @@ class OrderService:
             batches = uow.load_released_batches(items.keys(), lock=False)
             upcoming = uow.load_upcoming_batches(items.keys())
             gifts = uow.load_bonus_stock(items.keys(), lock=False)
-        return {"items": [self._menu_entry(item, items, batches, gifts, upcoming)
+            gift_releases = uow.pending_bonus_releases(items.keys())
+        return {"items": [self._menu_entry(item, items, batches, gifts, upcoming, gift_releases)
                           for item in items.values()],
                 "readyIfOrderedNow": _iso(domain.ready_estimate(datetime.now(timezone.utc)))}
 
@@ -257,14 +258,19 @@ class OrderService:
                 raise domain.ItemIdTaken(itemId=item_id)
             return self._menu_entry_now(uow, item_id)
 
-    def add_bonus_gifts(self, item_id, quantity):
-        """Top up a combo's gifts. Returns its menu entry with the new count."""
+    def add_bonus_gifts(self, item_id, quantity, release_at=None):
+        """Top up a combo's gifts now, or schedule them for release_at (the
+        payment worker releases them). Returns the combo's menu entry."""
         with self.repo.unit_of_work() as uow:
             item = uow.load_items().get(item_id)
             if item is None:
                 raise domain.ItemNotFound(itemId=item_id)
-            domain.check_takes_bonus_gifts(item)
-            uow.add_bonus_gifts(item_id, quantity)
+            release = domain.schedule_bonus_gifts(item, quantity, release_at,
+                                                  datetime.now(timezone.utc))
+            if release is None:
+                uow.add_bonus_gifts(item_id, quantity)    # one atomic UPDATE
+            else:
+                uow.add_bonus_release(release)
             return self._menu_entry_now(uow, item_id)
 
     def orders_in_progress(self):
@@ -300,7 +306,8 @@ class OrderService:
         batches = uow.load_released_batches(items.keys(), lock=False)
         upcoming = uow.load_upcoming_batches(items.keys())
         gifts = uow.load_bonus_stock([item_id], lock=False)
-        return self._menu_entry(items[item_id], items, batches, gifts, upcoming)
+        gift_releases = uow.pending_bonus_releases([item_id])
+        return self._menu_entry(items[item_id], items, batches, gifts, upcoming, gift_releases)
 
     # ---------- ids and DTOs: the shapes the contract promises ----------
 
@@ -313,8 +320,8 @@ class OrderService:
     def _new_batch_id(self):
         return f"b-{secrets.token_hex(4)}"
 
-    def _menu_entry(self, item, items, batches, gifts, upcoming):
-        next_batch = domain.next_release(item, items, batches, upcoming)
+    def _menu_entry(self, item, items, batches, gifts, upcoming, gift_releases):
+        next_batch = domain.next_release(item, upcoming, gift_releases)
         entry = {"id": item.id, "name": item.name, "kind": item.kind,
                  "price": _money(item.price), "perOrderLimit": item.per_order_limit,
                  "available": domain.available(item, items, batches),
@@ -324,6 +331,8 @@ class OrderService:
             entry["components"] = [{"itemId": i, "qty": q} for i, q in item.components.items()]
             entry["bonusRemaining"] = gift.remaining if gift else 0
             entry["bonusAvailable"] = gift is not None and gift.remaining > 0
+            release = domain.next_bonus_release(item, gift_releases)
+            entry["nextBonusGifts"] = release.quantity if release else None
         return entry
 
     def _staff_order_dto(self, order, username):

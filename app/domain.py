@@ -134,7 +134,7 @@ class ItemNotSoldOut(DomainError):
 
 class AlreadyOnWaitlist(DomainError):
     code = "ALREADY_ON_WAITLIST"
-    message = "You have already joined the waitlist for this item."
+    message = "You are already on the waitlist for this item."
 
 
 class WaitlistEntryNotFound(DomainError):
@@ -192,6 +192,14 @@ class BonusStock:
     """Bonus gifts left for one combo (contended resource 2)."""
     def __init__(self, combo_id, remaining):
         self.combo_id, self.remaining = combo_id, remaining
+
+
+class BonusRelease:
+    """Bonus gifts for a combo that staff scheduled for later: at release_at
+    the worker adds quantity to the combo's gift count (released_at = when)."""
+    def __init__(self, id, combo_id, release_at, quantity, released_at=None):
+        self.id, self.combo_id = id, combo_id
+        self.release_at, self.quantity, self.released_at = release_at, quantity, released_at
 
 
 class OrderLine:
@@ -565,27 +573,32 @@ def available(item, items, batches):
     return min(counts) if counts else None
 
 
-def next_release(item, items, on_sale, upcoming):
-    """When more of this menu entry goes on sale; None if no batch is coming.
-    on_sale: batches already released; upcoming: batches not released yet.
-    A single item: its earliest upcoming batch. A combo that is sold out:
-    when it can be sold again, i.e. when every part that ran out has a new
-    batch (the latest of those times). A combo still on sale: the earliest
-    upcoming batch of any of its parts."""
-    def earliest(part_id):
-        times = [b.release_at for b in upcoming if b.item_id == part_id]
-        return min(times) if times else None
-
-    if not item.is_combo:
-        return earliest(item.id) if item.limited else None
-    parts = [part_id for part_id in item.components if items[part_id].limited]
-    ran_out = [part_id for part_id in parts
-               if units_left(part_id, on_sale) < item.components[part_id]]
-    if ran_out:
-        times = [earliest(part_id) for part_id in ran_out]
-        return None if None in times else max(times)
-    times = [t for t in map(earliest, parts) if t is not None]
+def next_release(item, upcoming, gift_releases):
+    """When more of this menu entry comes; None if nothing is scheduled.
+    A single item: its earliest batch not on sale yet (upcoming).
+    A combo: its next bonus gift release, never its items' batches, so a
+    combo never suggests that its gifts come back with the next burgers."""
+    if item.is_combo:
+        release = next_bonus_release(item, gift_releases)
+        return release.release_at if release else None
+    times = [b.release_at for b in upcoming if b.item_id == item.id]
     return min(times) if times else None
+
+
+def next_bonus_release(combo, gift_releases):
+    """The combo's earliest bonus gift release not made yet, or None."""
+    mine = [r for r in gift_releases if r.combo_id == combo.id and r.released_at is None]
+    return min(mine, key=lambda r: r.release_at) if mine else None
+
+
+def schedule_bonus_gifts(combo, quantity, release_at, now):
+    """Staff add gifts to a combo: now (returns None: add them at once), or
+    at a later time (returns the BonusRelease to save). A time in the past
+    means now."""
+    check_takes_bonus_gifts(combo)
+    if release_at is None or release_at <= now:
+        return None
+    return BonusRelease(None, combo.id, release_at, quantity)
 
 
 def new_batch(batch_id, item, release_at, quantity):

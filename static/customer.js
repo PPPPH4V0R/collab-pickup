@@ -21,11 +21,9 @@ async function loadMenu() {
 }
 
 // "Next batch: 2:00 p.m. · 01:23:45"; the countdown ticks every second.
-function nextBatchText(item) {
-  if (!item.nextRelease) return "";
-  return `<div class="next-batch">Next batch: ${esc(formatWhen(item.nextRelease))} · ` +
-         `<span class="countdown" data-until="${esc(item.nextRelease)}">` +
-         `${countdownText(item.nextRelease)}</span></div>`;
+function nextReleaseText(label, iso) {
+  return `${label}: ${esc(formatWhen(iso))} · ` +
+         `<span class="countdown" data-until="${esc(iso)}">${countdownText(iso)}</span>`;
 }
 
 function stockText(item) {
@@ -34,19 +32,23 @@ function stockText(item) {
   return `<span class="pill ${item.available <= 3 ? "warn" : "ok"}">${item.available} left</span>`;
 }
 
-// A single item that is sold out shows when the next batch opens.
+// A single item that is sold out shows when its own next batch opens.
 function singleNextBatch(item) {
-  return item.kind === "single" && item.available === 0 ? nextBatchText(item) : "";
+  if (item.kind !== "single" || item.available !== 0 || !item.nextRelease) return "";
+  return `<div class="next-batch">${nextReleaseText("Next batch", item.nextRelease)}</div>`;
 }
 
-// A combo shows its gift; where the gift has run out, or the combo itself
-// is sold out, it also shows when its items' next batch opens.
+// A combo shows its gift. When the gifts have run out and more are
+// scheduled, the same line says when: that is the gifts' own release,
+// never its items' next batch.
 function giftText(item) {
   if (item.kind !== "combo") return "";
-  const soldOut = item.available === 0;
-  if (item.bonusAvailable && !soldOut) return `<div class="gift ok">Comes with a bonus gift</div>`;
-  const gift = item.bonusAvailable ? "" : `<div class="gift out">Bonus gifts have run out</div>`;
-  return gift + nextBatchText(item);
+  if (item.bonusAvailable) {
+    return item.available === 0 ? "" : `<div class="gift ok">Comes with a bonus gift</div>`;
+  }
+  const next = item.nextRelease
+    ? `<span class="next-batch"> · ${nextReleaseText("Next gifts", item.nextRelease)}</span>` : "";
+  return `<div class="gift out">Bonus gifts have run out${next}</div>`;
 }
 
 let reloading = false;

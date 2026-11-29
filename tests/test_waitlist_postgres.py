@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import pytest
 from sqlalchemy import text
+from app import domain
 from app.config import settings
 from app.postgres_repository import PostgresRepository, make_engine
 from app.service import OrderService
@@ -66,3 +67,20 @@ def test_two_units_back_at_once_with_one_person_waiting(service):
         list(pool.map(lambda o: service.cancel_order("u-alice", o), alice[:2]))
     assert service.my_waitlist("u-w0")["entries"][0]["status"] == "OFFERED"
     assert burgers_on_sale() == 1                    # one held, one back on sale
+
+
+def test_concurrent_joins_by_one_customer_make_one_open_entry(service):
+    for n in range(10):
+        service.place_order("u-alice", f"a{n}", BURGER)       # sold out
+    def join(_):
+        try:
+            service.join_waitlist("u-w0", "burger-hero")
+            return "joined"
+        except domain.AlreadyOnWaitlist:
+            return "already"
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(join, range(8)))
+    assert sorted(results) == ["already"] * 7 + ["joined"]     # the unique index decides
+    entry = service.my_waitlist("u-w0")["entries"][0]
+    service.leave_waitlist("u-w0", int(entry["entryId"]))
+    assert service.join_waitlist("u-w0", "burger-hero")["status"] == "WAITING"   # again

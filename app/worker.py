@@ -50,6 +50,7 @@ class Worker:
         entries that are due."""
         self.expire_overdue()
         self.lapse_offers()
+        self.release_bonus_gifts()
         with self.repo.unit_of_work() as uow:
             entries = uow.claim_outbox(self.clock(), LEASE, BATCH)
         for entry in entries:
@@ -231,6 +232,21 @@ class Worker:
                 pass_on_hold(uow, entry, batches, waitlist, now)
                 uow.save_waitlist_entry(entry)
             log("waitlist.lapsed", entry_id=entry_id, item_id=entry.item_id)
+
+
+    def release_bonus_gifts(self):
+        """Scheduled bonus gifts whose time has come are added to their
+        combo's count, each release in its own transaction and exactly once.
+        If the worker is late, the gifts only appear later; never twice."""
+        correlation_id.set(None)
+        now = self.clock()
+        with self.repo.unit_of_work() as uow:
+            release_ids = uow.due_bonus_release_ids(now)
+        for release_id in release_ids:
+            with self.repo.unit_of_work() as uow:
+                release = uow.release_bonus_gifts(release_id, now)
+            if release is not None:
+                log("bonus_gifts.released", combo_id=release.combo_id, quantity=release.quantity)
 
 
 def main():
