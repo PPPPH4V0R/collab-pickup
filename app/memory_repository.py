@@ -24,6 +24,7 @@ class MemoryRepository(Repository):
             "outbox": {},                # entry id -> OutboxEntry
             "waitlist": {},              # entry id -> WaitlistEntry
             "gift_releases": {},         # release id -> BonusRelease
+            "rules": {},                 # rule id -> OrderRule
         }
 
     def unit_of_work(self):
@@ -136,6 +137,20 @@ class MemoryUnitOfWork(UnitOfWork):
         release.released_at = now
         self.add_bonus_gifts(release.combo_id, release.quantity)
         return copy.deepcopy(release)
+
+    def load_order_rules(self):
+        return copy.deepcopy([r for r in self.data["rules"].values() if r.active])
+
+    def add_order_rule(self, rule):
+        rule.id = len(self.data["rules"]) + 1
+        self.data["rules"][rule.id] = copy.deepcopy(rule)
+
+    def deactivate_order_rule(self, rule_id):
+        rule = self.data["rules"].get(rule_id)
+        if rule is None or not rule.active:
+            return None
+        rule.active = False
+        return copy.deepcopy(rule)
 
     # ---------- orders ----------
 

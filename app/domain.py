@@ -152,6 +152,21 @@ class WaitlistEntryClosed(DomainError):
     message = "This waitlist entry has already been used or has lapsed."
 
 
+class OrderRuleViolation(DomainError):
+    code = "ORDER_RULE_VIOLATION"
+    message = "The order breaks one of the shop's order rules."
+
+    def __init__(self, category, min_qty, counted):
+        super().__init__(category=category, minQty=min_qty, counted=counted)
+        noun = {"drink": "drink", "food": "food item", "other": "other item"}[category]
+        self.message = f"Each order needs at least {min_qty} {noun}{'s' if min_qty > 1 else ''}."
+
+
+class OrderRuleNotFound(DomainError):
+    code = "ORDER_RULE_NOT_FOUND"
+    message = "No such order rule."
+
+
 class InvalidChoice(DomainError):
     code = "INVALID_CHOICE"
     message = "A choice on an order line is not offered for that item (see details)."
@@ -514,6 +529,27 @@ def units_needed(wanted, items):
     return units
 
 
+CATEGORIES = ("food", "drink", "other")
+
+
+class OrderRule:
+    """A shop rule: every order needs at least min_qty units of a category."""
+    def __init__(self, id, category, min_qty, active=True):
+        self.id, self.category, self.min_qty, self.active = id, category, min_qty, active
+
+
+def check_order_rules(units, items, rules):
+    """Every active rule must hold. Units are counted after combos are
+    expanded, so the soda inside a Hero Set counts as a drink."""
+    for rule in rules:
+        if not rule.active:
+            continue
+        counted = sum(qty for item_id, qty in units.items()
+                      if items[item_id].category == rule.category)
+        if counted < rule.min_qty:
+            raise OrderRuleViolation(rule.category, rule.min_qty, counted)
+
+
 def check_per_order_limits(units, items):
     """An item's per-order limit counts every unit of it in the order,
     whether ordered alone or inside a combo."""
@@ -654,7 +690,7 @@ def new_batch(batch_id, item, release_at, quantity):
 
 
 def new_menu_item(item_id, name, kind, price, limited, per_order_limit,
-                  components, bonus_gifts, items):
+                  components, bonus_gifts, items, category="other"):
     """Staff add a single item or a combo to the menu.
     components: [(item_id, qty)] for a combo; items: the current menu.
     Returns (Item, BonusStock or None). A combo always gets a gift row,
@@ -668,7 +704,8 @@ def new_menu_item(item_id, name, kind, price, limited, per_order_limit,
                               reason="A single item has no components and no bonus gifts.")
         # A new limited item has no batches yet, so it shows as sold out
         # until staff add one.
-        return Item(item_id, name, "single", price, bool(limited), per_order_limit), None
+        return Item(item_id, name, "single", price, bool(limited), per_order_limit,
+                    category=category), None
 
     # A combo has no stock or limit of its own: both come from its components.
     if limited is not None or per_order_limit is not None:
@@ -686,7 +723,8 @@ def new_menu_item(item_id, name, kind, price, limited, per_order_limit,
             raise InvalidItem(itemId=item_id, component=part_id,
                               reason="Components must be existing single items "
                                      "(a combo cannot contain a combo).")
-    combo = Item(item_id, name, "combo", price, False, None, dict(components))
+    combo = Item(item_id, name, "combo", price, False, None, dict(components),
+                 category=category)
     return combo, BonusStock(item_id, bonus_gifts or 0)
 
 

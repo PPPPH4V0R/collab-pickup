@@ -36,6 +36,8 @@ STATUS = {
     "INVALID_ITEM": 422,
     "NOT_A_COMBO": 422,
     "INVALID_CHOICE": 422,
+    "ORDER_RULE_VIOLATION": 422,
+    "ORDER_RULE_NOT_FOUND": 404,
 }
 
 
@@ -82,7 +84,9 @@ def get_menu():
 def place_order(body: schemas.PlaceOrderRequest,
                 idempotency_key: str = Header(min_length=1, max_length=255),
                 user: User = Depends(require_role("customer"))):
-    """Place a pickup order. Sending the same Idempotency-Key and body again
+    """Place a pickup order. It must satisfy the shop's active order rules
+    (GET /order-rules is staff-only; a violation says what is missing).
+    Sending the same Idempotency-Key and body again
     returns the original answer with the header Idempotency-Replayed: true."""
     # exclude_none: a line without choices is fingerprinted exactly as before
     # choices existed, so an old request replays as it always did.
@@ -175,7 +179,30 @@ def add_menu_item(body: schemas.NewItemRequest, user: User = Depends(require_rol
     batches yet, so it shows as sold out until a batch is added."""
     components = [c.model_dump() for c in body.components] if body.components else None
     return service.add_menu_item(body.id, body.name, body.kind, body.price, body.limited,
-                                 body.perOrderLimit, components, body.bonusGifts)
+                                 body.perOrderLimit, components, body.bonusGifts, body.category)
+
+
+@router.get("/order-rules", response_model=schemas.OrderRuleListResponse,
+            responses=errors(401, 403), tags=["staff"])
+def order_rules(user: User = Depends(require_role("staff"))):
+    """The active order rules."""
+    return service.order_rules()
+
+
+@router.post("/order-rules", status_code=201, response_model=schemas.OrderRuleOut,
+             responses=errors(400, 401, 403), tags=["staff"])
+def add_order_rule(body: schemas.OrderRuleRequest, user: User = Depends(require_role("staff"))):
+    """Every order must then contain at least minQty units of the category;
+    an order that does not gets 422 ORDER_RULE_VIOLATION."""
+    return service.add_order_rule(body.category, body.minQty)
+
+
+@router.delete("/order-rules/{rule_id}", response_model=schemas.OrderRuleOut,
+               responses=errors(400, 401, 403, 404), tags=["staff"])
+def remove_order_rule(rule_id: str = Path(pattern=ENTRY_ID),
+                      user: User = Depends(require_role("staff"))):
+    """Switch a rule off."""
+    return service.remove_order_rule(int(rule_id))
 
 
 @router.get("/staff/orders", response_model=schemas.StaffOrderListResponse,

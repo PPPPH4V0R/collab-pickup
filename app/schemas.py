@@ -67,6 +67,7 @@ class MenuItem(BaseModel):
     id: str
     name: str
     kind: str = Field(description="'single' or 'combo'")
+    category: str | None = Field(default=None, description="food, drink or other")
     price: str = Field(examples=["19.00"])
     perOrderLimit: int | None
     available: int | None = Field(description="Units on sale now; null = unlimited.")
@@ -183,6 +184,8 @@ class NewItemRequest(BaseModel):
     perOrderLimit: int | None = Field(default=None, ge=1, le=50)
     components: list[ComponentIn] | None = Field(default=None, max_length=10)
     bonusGifts: int | None = Field(default=None, ge=0, le=1000)
+    category: Literal["food", "drink", "other"] = Field(default="other", description=(
+        "What order rules count it as (default other)."))
 
 
 class BonusGiftsRequest(BaseModel):
@@ -222,6 +225,23 @@ class AttentionOrder(BaseModel):
 
 class AttentionListResponse(BaseModel):
     orders: list[AttentionOrder]
+
+
+class OrderRuleRequest(BaseModel):
+    category: Literal["food", "drink", "other"]
+    minQty: int = Field(ge=1, le=20, description="At least this many units of the category "
+                                                "in every order (combos count their items).")
+
+
+class OrderRuleOut(BaseModel):
+    ruleId: str
+    category: str
+    minQty: int
+    active: bool
+
+
+class OrderRuleListResponse(BaseModel):
+    rules: list[OrderRuleOut]
 
 
 class BatchResponse(BaseModel):

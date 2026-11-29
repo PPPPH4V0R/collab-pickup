@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Collab Pickup API",
-    "description": "\nPickup ordering for limited collab items, combos and bonus gifts.\n\nEvery error has the shape `{\"error\": {\"code\", \"message\", \"details\"}}`.\n\n| Code | Status | Meaning | Retry? | What the client should do |\n|---|---|---|---|---|\n| `VALIDATION_ERROR` | 400 | The request does not match the schema (bad JSON, missing field or header, qty out of range) | No | Fix the request |\n| `UNAUTHENTICATED` | 401 | No bearer token | After login | Log in, then send it with the token |\n| `INVALID_TOKEN` | 401 | Token forged, tampered, expired, or for another audience | After login | Log in again for a new token |\n| `INVALID_CREDENTIALS` | 401 | Wrong username or password | No | Ask the user again |\n| `FORBIDDEN` | 403 | Your role may not do this | No | Use an account with the right role |\n| `ORDER_NOT_FOUND` | 404 | No such order among yours | No | Check the order id |\n| `ITEM_NOT_FOUND` | 404 | No such item | No | Check the item id |\n| `HTTP_ERROR` | 404/405 | Unknown URL or wrong method | No | Check the URL and method |\n| `SOLD_OUT` | 409 | Not enough units on sale now | No, not with the same key (it replays SOLD_OUT) | Order later with a NEW Idempotency-Key, e.g. when a batch opens |\n| `ORDER_NOT_CANCELLABLE` | 409 | The order is being prepared or has already ended | No | Nothing to do |\n| `ITEM_NOT_SOLD_OUT` | 409 | Waitlist: the item is still on sale | No | Order it instead |\n| `ALREADY_ON_WAITLIST` | 409 | Waitlist: you already joined it for this item | No | Nothing to do |\n| `OFFER_NOT_AVAILABLE` | 409 | Waitlist: no unit is held for you (not yet, or the hold ran out) | No | Wait, or join again later |\n| `WAITLIST_ENTRY_CLOSED` | 409 | Waitlist: the entry was already claimed or has lapsed | No | Nothing to do |\n| `WAITLIST_ENTRY_NOT_FOUND` | 404 | No such waitlist entry among yours | No | Check the entry id |\n| `WAITLIST_NOT_ALLOWED` | 422 | Only limited single items have a waitlist | No | Wait for the combo's sold-out item instead |\n| `ORDER_NOT_ADVANCEABLE` | 409 | Staff: the order has no next pickup step (not paid, or already picked up) | No | Refresh the order queue |\n| `USERNAME_TAKEN` | 409 | Someone already registered this username | No | Register with another username |\n| `ITEM_ID_TAKEN` | 409 | A menu item with this id already exists | No | Choose another id |\n| `PER_ORDER_LIMIT` | 422 | More units of an item than one order may take | No | Lower the quantity and use a NEW key |\n| `UNKNOWN_ITEM` | 422 | An order line names an item not on the menu | No | Fix the line and use a NEW key |\n| `IDEMPOTENCY_KEY_REUSED` | 422 | This key was already used with a different request | No | Use a NEW key for a new request |\n| `BATCH_NOT_ALLOWED` | 422 | Batches only exist for limited single items | No | Pick a limited single item |\n| `INVALID_ITEM` | 422 | The new item breaks a menu rule; `details.reason` says which | No | Fix the item as the reason says |\n| `INVALID_CHOICE` | 422 | An order line chooses an item that its combo does not offer in that slot | No | Pick one of the slot's options from the menu and use a NEW key |\n| `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |\n| `INTERNAL_ERROR` | 500 | Unexpected failure on our side | Yes, with the SAME Idempotency-Key | Retry later: an order is saved together with its key, so the retry either replays it or places it once |\n\n`POST /orders` needs an `Idempotency-Key`. Resending the same key with the same body\nreturns the original answer with the header `Idempotency-Replayed: true`.\nGET requests and `POST /orders/{id}/cancel` can always be retried safely.\n\nA new order is `PENDING_PAYMENT`; payment happens in the background, and the order then\nbecomes `PAID`, `FAILED` (declined) or `EXPIRED` (unpaid after `paymentDueBy`). A cancelled\norder is `CANCELLED`; if it had been paid it becomes `REFUNDED` once the money is back.\nStaff then move a paid order through `PREPARING`, `READY` and `PICKED_UP`, one step at a\ntime; from `PREPARING` on it can no longer be cancelled.\n\nEvery response carries an `X-Request-ID` header. Send your own (letters, digits, `-`, `_`,\nat most 64) to find your request in our logs; otherwise one is made for you.\n",
+    "description": "\nPickup ordering for limited collab items, combos and bonus gifts.\n\nEvery error has the shape `{\"error\": {\"code\", \"message\", \"details\"}}`.\n\n| Code | Status | Meaning | Retry? | What the client should do |\n|---|---|---|---|---|\n| `VALIDATION_ERROR` | 400 | The request does not match the schema (bad JSON, missing field or header, qty out of range) | No | Fix the request |\n| `UNAUTHENTICATED` | 401 | No bearer token | After login | Log in, then send it with the token |\n| `INVALID_TOKEN` | 401 | Token forged, tampered, expired, or for another audience | After login | Log in again for a new token |\n| `INVALID_CREDENTIALS` | 401 | Wrong username or password | No | Ask the user again |\n| `FORBIDDEN` | 403 | Your role may not do this | No | Use an account with the right role |\n| `ORDER_NOT_FOUND` | 404 | No such order among yours | No | Check the order id |\n| `ITEM_NOT_FOUND` | 404 | No such item | No | Check the item id |\n| `HTTP_ERROR` | 404/405 | Unknown URL or wrong method | No | Check the URL and method |\n| `SOLD_OUT` | 409 | Not enough units on sale now | No, not with the same key (it replays SOLD_OUT) | Order later with a NEW Idempotency-Key, e.g. when a batch opens |\n| `ORDER_NOT_CANCELLABLE` | 409 | The order is being prepared or has already ended | No | Nothing to do |\n| `ITEM_NOT_SOLD_OUT` | 409 | Waitlist: the item is still on sale | No | Order it instead |\n| `ALREADY_ON_WAITLIST` | 409 | Waitlist: you already joined it for this item | No | Nothing to do |\n| `OFFER_NOT_AVAILABLE` | 409 | Waitlist: no unit is held for you (not yet, or the hold ran out) | No | Wait, or join again later |\n| `WAITLIST_ENTRY_CLOSED` | 409 | Waitlist: the entry was already claimed or has lapsed | No | Nothing to do |\n| `WAITLIST_ENTRY_NOT_FOUND` | 404 | No such waitlist entry among yours | No | Check the entry id |\n| `WAITLIST_NOT_ALLOWED` | 422 | Only limited single items have a waitlist | No | Wait for the combo's sold-out item instead |\n| `ORDER_NOT_ADVANCEABLE` | 409 | Staff: the order has no next pickup step (not paid, or already picked up) | No | Refresh the order queue |\n| `USERNAME_TAKEN` | 409 | Someone already registered this username | No | Register with another username |\n| `ITEM_ID_TAKEN` | 409 | A menu item with this id already exists | No | Choose another id |\n| `PER_ORDER_LIMIT` | 422 | More units of an item than one order may take | No | Lower the quantity and use a NEW key |\n| `UNKNOWN_ITEM` | 422 | An order line names an item not on the menu | No | Fix the line and use a NEW key |\n| `IDEMPOTENCY_KEY_REUSED` | 422 | This key was already used with a different request | No | Use a NEW key for a new request |\n| `BATCH_NOT_ALLOWED` | 422 | Batches only exist for limited single items | No | Pick a limited single item |\n| `INVALID_ITEM` | 422 | The new item breaks a menu rule; `details.reason` says which | No | Fix the item as the reason says |\n| `ORDER_RULE_VIOLATION` | 422 | The order breaks a shop rule, e.g. \"Each order needs at least 1 drink.\" | No, not with the same key | Add what the message asks for and use a NEW key |\n| `ORDER_RULE_NOT_FOUND` | 404 | Staff: no such active order rule | No | Refresh the list of rules |\n| `INVALID_CHOICE` | 422 | An order line chooses an item that its combo does not offer in that slot | No | Pick one of the slot's options from the menu and use a NEW key |\n| `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |\n| `INTERNAL_ERROR` | 500 | Unexpected failure on our side | Yes, with the SAME Idempotency-Key | Retry later: an order is saved together with its key, so the retry either replays it or places it once |\n\n`POST /orders` needs an `Idempotency-Key`. Resending the same key with the same body\nreturns the original answer with the header `Idempotency-Replayed: true`.\nGET requests and `POST /orders/{id}/cancel` can always be retried safely.\n\nA new order is `PENDING_PAYMENT`; payment happens in the background, and the order then\nbecomes `PAID`, `FAILED` (declined) or `EXPIRED` (unpaid after `paymentDueBy`). A cancelled\norder is `CANCELLED`; if it had been paid it becomes `REFUNDED` once the money is back.\nStaff then move a paid order through `PREPARING`, `READY` and `PICKED_UP`, one step at a\ntime; from `PREPARING` on it can no longer be cancelled.\n\nEvery response carries an `X-Request-ID` header. Send your own (letters, digits, `-`, `_`,\nat most 64) to find your request in our logs; otherwise one is made for you.\n",
     "version": "0.1.0"
   },
   "paths": {
@@ -157,7 +157,7 @@
           "orders"
         ],
         "summary": "Place Order",
-        "description": "Place a pickup order. Sending the same Idempotency-Key and body again\nreturns the original answer with the header Idempotency-Replayed: true.",
+        "description": "Place a pickup order. It must satisfy the shop's active order rules\n(GET /order-rules is staff-only; a violation says what is missing).\nSending the same Idempotency-Key and body again\nreturns the original answer with the header Idempotency-Replayed: true.",
         "operationId": "place_order_orders_post",
         "security": [
           {
@@ -1051,6 +1051,227 @@
         ]
       }
     },
+    "/order-rules": {
+      "get": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Order Rules",
+        "description": "The active order rules.",
+        "operationId": "order_rules_order_rules_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderRuleListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Add Order Rule",
+        "description": "Every order must then contain at least minQty units of the category;\nan order that does not gets 422 ORDER_RULE_VIOLATION.",
+        "operationId": "add_order_rule_order_rules_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderRuleOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/order-rules/{rule_id}": {
+      "delete": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Remove Order Rule",
+        "description": "Switch a rule off.",
+        "operationId": "remove_order_rule_order_rules__rule_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{1,18}$",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderRuleOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/staff/orders": {
       "get": {
         "tags": [
@@ -1769,6 +1990,18 @@
             "title": "Kind",
             "description": "'single' or 'combo'"
           },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category",
+            "description": "food, drink or other"
+          },
           "price": {
             "type": "string",
             "title": "Price",
@@ -1995,6 +2228,17 @@
               }
             ],
             "title": "Bonusgifts"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "food",
+              "drink",
+              "other"
+            ],
+            "title": "Category",
+            "description": "What order rules count it as (default other).",
+            "default": "other"
           }
         },
         "type": "object",
@@ -2189,6 +2433,76 @@
           "bonus"
         ],
         "title": "OrderResponse"
+      },
+      "OrderRuleListResponse": {
+        "properties": {
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/OrderRuleOut"
+            },
+            "type": "array",
+            "title": "Rules"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rules"
+        ],
+        "title": "OrderRuleListResponse"
+      },
+      "OrderRuleOut": {
+        "properties": {
+          "ruleId": {
+            "type": "string",
+            "title": "Ruleid"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "minQty": {
+            "type": "integer",
+            "title": "Minqty"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ruleId",
+          "category",
+          "minQty",
+          "active"
+        ],
+        "title": "OrderRuleOut"
+      },
+      "OrderRuleRequest": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "food",
+              "drink",
+              "other"
+            ],
+            "title": "Category"
+          },
+          "minQty": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Minqty",
+            "description": "At least this many units of the category in every order (combos count their items)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "minQty"
+        ],
+        "title": "OrderRuleRequest"
       },
       "PlaceOrderRequest": {
         "properties": {

@@ -249,6 +249,11 @@ label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 4px;
 
 .alert.held { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 
+.rules { list-style: none; margin: 10px 0; padding: 0; }
+.rules li { display: flex; justify-content: space-between; align-items: center; gap: 8px;
+            padding: 6px 0; border-bottom: 1px solid var(--border); }
+input.narrow, select.narrow { width: auto; }
+
 /* ---------- checkout ---------- */
 
 .page.checkout { max-width: 560px; }

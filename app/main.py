@@ -54,6 +54,8 @@ Every error has the shape `{"error": {"code", "message", "details"}}`.
 | `IDEMPOTENCY_KEY_REUSED` | 422 | This key was already used with a different request | No | Use a NEW key for a new request |
 | `BATCH_NOT_ALLOWED` | 422 | Batches only exist for limited single items | No | Pick a limited single item |
 | `INVALID_ITEM` | 422 | The new item breaks a menu rule; `details.reason` says which | No | Fix the item as the reason says |
+| `ORDER_RULE_VIOLATION` | 422 | The order breaks a shop rule, e.g. "Each order needs at least 1 drink." | No, not with the same key | Add what the message asks for and use a NEW key |
+| `ORDER_RULE_NOT_FOUND` | 404 | Staff: no such active order rule | No | Refresh the list of rules |
 | `INVALID_CHOICE` | 422 | An order line chooses an item that its combo does not offer in that slot | No | Pick one of the slot's options from the menu and use a NEW key |
 | `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |
 | `INTERNAL_ERROR` | 500 | Unexpected failure on our side | Yes, with the SAME Idempotency-Key | Retry later: an order is saved together with its key, so the retry either replays it or places it once |

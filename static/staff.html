@@ -99,6 +99,26 @@
           <button class="block">Add gifts</button>
         </form>
       </section>
+
+      <section class="card">
+        <h2>Order rules</h2>
+        <ul class="rules" id="rules"></ul>
+        <form id="rule-form" class="form">
+          <div class="field">
+            <label for="rule-qty">At least</label>
+            <div class="row">
+              <input id="rule-qty" type="number" min="1" max="20" value="1" required class="narrow">
+              <select id="rule-category" class="narrow">
+                <option value="drink">drink</option>
+                <option value="food">food</option>
+                <option value="other">other</option>
+              </select>
+              <span>per order</span>
+            </div>
+          </div>
+          <button class="block">Add rule</button>
+        </form>
+      </section>
     </div>
   </div>
 
@@ -117,6 +137,14 @@
         <div class="field">
           <label for="item-price">Price</label>
           <input id="item-price" inputmode="decimal" required>
+        </div>
+        <div class="field">
+          <label for="item-category">Category</label>
+          <select id="item-category">
+            <option value="food">Food</option>
+            <option value="drink">Drink</option>
+            <option value="other">Other</option>
+          </select>
         </div>
         <div class="field">
           <label class="check"><input id="item-limited" type="checkbox" checked> Limited</label>

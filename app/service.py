@@ -118,6 +118,7 @@ class OrderService:
             items = uow.load_items()
             units = domain.units_needed(wanted, items)                 # expand combos
             domain.check_per_order_limits(units, items)                # per-order limits
+            domain.check_order_rules(units, items, uow.load_order_rules())   # shop rules
             batches = uow.load_released_batches(units.keys(), lock=lock)   # lock batches
             combo_ids = [item_id for item_id, *_ in wanted if items[item_id].is_combo]
             gifts = uow.load_bonus_stock(combo_ids, lock=lock)         # then lock gifts
@@ -247,13 +248,14 @@ class OrderService:
                 "quantity": batch.quantity, "remaining": batch.remaining}
 
     def add_menu_item(self, item_id, name, kind, price, limited, per_order_limit,
-                      components, bonus_gifts):
+                      components, bonus_gifts, category="other"):
         """components: [{"itemId", "qty"}] or None. Returns the new menu entry."""
         parts = [(c["itemId"], c["qty"]) for c in components or []]
         with self.repo.unit_of_work() as uow:
             items = uow.load_items()
             item, gifts = domain.new_menu_item(item_id, name, kind, price, limited,
-                                               per_order_limit, parts, bonus_gifts, items)
+                                               per_order_limit, parts, bonus_gifts, items,
+                                               category)
             if not uow.add_item(item, gifts):            # item, components, gifts: one transaction
                 raise domain.ItemIdTaken(itemId=item_id)
             return self._menu_entry_now(uow, item_id)
@@ -272,6 +274,28 @@ class OrderService:
             else:
                 uow.add_bonus_release(release)
             return self._menu_entry_now(uow, item_id)
+
+    # ---------- order rules (staff) ----------
+
+    def order_rules(self):
+        with self.repo.unit_of_work() as uow:
+            return {"rules": [_rule_dto(r) for r in uow.load_order_rules()]}
+
+    def add_order_rule(self, category, min_qty):
+        rule = domain.OrderRule(None, category, min_qty)
+        with self.repo.unit_of_work() as uow:
+            uow.add_order_rule(rule)
+        log("order_rule.added", rule_id=rule.id, category=category, min_qty=min_qty)
+        return _rule_dto(rule)
+
+    def remove_order_rule(self, rule_id):
+        """Switch the rule off (it stays on record)."""
+        with self.repo.unit_of_work() as uow:
+            rule = uow.deactivate_order_rule(rule_id)
+        if rule is None:
+            raise domain.OrderRuleNotFound(ruleId=rule_id)
+        log("order_rule.removed", rule_id=rule_id)
+        return _rule_dto(rule)
 
     def orders_in_progress(self):
         """The staff queue: paid orders not picked up yet, oldest first."""
@@ -322,7 +346,7 @@ class OrderService:
 
     def _menu_entry(self, item, items, batches, gifts, upcoming, gift_releases):
         next_batch = domain.next_release(item, upcoming, gift_releases)
-        entry = {"id": item.id, "name": item.name, "kind": item.kind,
+        entry = {"id": item.id, "name": item.name, "kind": item.kind, "category": item.category,
                  "price": _money(item.price), "perOrderLimit": item.per_order_limit,
                  "available": domain.available(item, items, batches),
                  "nextRelease": _iso(next_batch) if next_batch else None}
@@ -398,6 +422,11 @@ def pass_on_hold(uow, entry, batches, waitlist, now):
         uow.save_waitlist_entry(next_entry)
         log("waitlist.offered", entry_id=next_entry.id, item_id=next_entry.item_id,
             user_id=next_entry.user_id)
+
+
+def _rule_dto(rule):
+    return {"ruleId": str(rule.id), "category": rule.category, "minQty": rule.min_qty,
+            "active": rule.active}
 
 
 def _money(amount):

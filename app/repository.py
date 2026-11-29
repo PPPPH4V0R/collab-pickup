@@ -117,6 +117,18 @@ class UnitOfWork(ABC):
         to the combo's count in one atomic step. Returns the BonusRelease, or
         None if it was already released (by another worker)."""
 
+    @abstractmethod
+    def load_order_rules(self):
+        """The active order rules: [OrderRule]."""
+
+    @abstractmethod
+    def add_order_rule(self, rule):
+        """Save it and set rule.id."""
+
+    @abstractmethod
+    def deactivate_order_rule(self, rule_id):
+        """Switch an active rule off; returns it, or None if there is none."""
+
     # ---------- orders ----------
 
     @abstractmethod

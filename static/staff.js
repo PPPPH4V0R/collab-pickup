@@ -51,6 +51,41 @@ document.getElementById("refresh").addEventListener("click", () => {
   loadQueue();
 });
 
+// ---------- order rules ----------
+
+const CATEGORY_NOUN = { drink: "drink", food: "food item", other: "other item" };
+
+function ruleText(r) {
+  return `At least ${r.minQty} ${CATEGORY_NOUN[r.category]}${r.minQty > 1 ? "s" : ""} per order`;
+}
+
+async function loadRules() {
+  const r = await api("GET", "/order-rules");
+  document.getElementById("rules").innerHTML = r.data.rules.length === 0
+    ? `<li class="muted">No rules.</li>`
+    : r.data.rules.map(rule => `
+      <li><span>${esc(ruleText(rule))}</span>
+        <button class="secondary small" data-remove-rule="${esc(rule.ruleId)}">Remove</button></li>`).join("");
+}
+
+document.getElementById("rules").addEventListener("click", async event => {
+  const button = event.target.closest("button[data-remove-rule]");
+  if (!button) return;
+  button.disabled = true;
+  const r = await api("DELETE", `/order-rules/${button.dataset.removeRule}`);
+  if (!r.ok) showAlert(resultBox, "err", errorText(r.data));
+  await loadRules();
+});
+
+document.getElementById("rule-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  await submit(event.submitter, "POST", "/order-rules", {
+    category: document.getElementById("rule-category").value,
+    minQty: Number(document.getElementById("rule-qty").value),
+  }, rule => `${ruleText(rule)} added.`);
+  await loadRules();
+});
+
 // ---------- the pickup queue: paid orders, one step at a time ----------
 
 const QUEUE_STEP = {
@@ -192,6 +227,7 @@ document.getElementById("item-form").addEventListener("submit", async event => {
     id,
     name: document.getElementById("item-name").value.trim(),
     kind: "single",
+    category: document.getElementById("item-category").value,
     price: document.getElementById("item-price").value.trim(),
     limited: document.getElementById("item-limited").checked,
     perOrderLimit: limit ? Number(limit) : null,
@@ -248,4 +284,5 @@ if (requireRole("staff", "/staff/login")) {
     loadQueue();                 // after the menu, so item names are known
   });
   loadAttention();
+  loadRules();
 }

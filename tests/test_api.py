@@ -231,6 +231,28 @@ def test_a_choice_must_look_like_an_id():
     assert response.status_code == 400
 
 
+# ---------- order rules ----------
+
+def test_customers_cannot_change_order_rules():
+    assert client.post("/order-rules", headers=ALICE,
+                       json={"category": "drink", "minQty": 1}).status_code == 403
+    assert client.get("/order-rules", headers=ALICE).status_code == 403
+
+
+def test_order_breaking_a_rule_gives_422():
+    # Reaches the database: adds a rule, orders fries only, removes the rule.
+    rule = client.post("/order-rules", headers=STAFF, json={"category": "drink", "minQty": 1})
+    assert rule.status_code == 201
+    try:
+        response = client.post("/orders", headers={**ALICE, "Idempotency-Key": secrets.token_hex(8)},
+                               json={"lines": [{"itemId": "fries", "qty": 1}]})
+        assert response.status_code == 422
+        assert_error_shape(response, "ORDER_RULE_VIOLATION")
+        assert response.json()["error"]["message"] == "Each order needs at least 1 drink."
+    finally:
+        client.delete(f"/order-rules/{rule.json()['ruleId']}", headers=STAFF)
+
+
 # ---------- waitlist ----------
 
 def test_staff_cannot_use_the_waitlist():

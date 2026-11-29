@@ -4,7 +4,7 @@
 import json
 from sqlalchemy import create_engine, text
 from app.domain import (Item, Batch, BonusStock, BonusRelease, Order, OrderLine, Claim, Bonus,
-                        OutboxEntry, WaitlistEntry)
+                        OrderRule, OutboxEntry, WaitlistEntry)
 from app.repository import DuplicateRequest, Repository, UnitOfWork
 
 
@@ -203,6 +203,20 @@ class PostgresUnitOfWork(UnitOfWork):
             return None
         self.add_bonus_gifts(row["combo_id"], row["quantity"])
         return BonusRelease(**row)
+
+    def load_order_rules(self):
+        rows = self._run("SELECT id, category, min_qty, active FROM order_rules"
+                         " WHERE active ORDER BY id").mappings()
+        return [OrderRule(**r) for r in rows]
+
+    def add_order_rule(self, rule):
+        rule.id = self._run("INSERT INTO order_rules (category, min_qty) VALUES (:c, :m)"
+                            " RETURNING id", {"c": rule.category, "m": rule.min_qty}).scalar()
+
+    def deactivate_order_rule(self, rule_id):
+        row = self._run("UPDATE order_rules SET active = false WHERE id = :id AND active"
+                        " RETURNING id, category, min_qty, active", {"id": rule_id}).mappings().first()
+        return OrderRule(**row) if row else None
 
     # ---------- orders ----------
 
