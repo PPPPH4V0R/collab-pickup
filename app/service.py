@@ -169,13 +169,68 @@ class OrderService:
             if order is None:
                 raise domain.OrderNotFound(orderId=order_id)
             if order.cancel():
-                return_stock(uow, order)
+                return_stock(uow, order, datetime.now(timezone.utc))
                 if order.owes_refund:            # it was paid: pay the money back
                     uow.add_outbox(domain.refund_for(order, correlation_id.get()))
                 uow.save_order(order)
         log("order.cancelled", user_id=user_id, order_id=order_id,
             refund_queued=order.owes_refund)
         return self._order_dto(order)
+
+    # ---------- waitlist ----------
+
+    def join_waitlist(self, user_id, item_id):
+        with self.repo.unit_of_work() as uow:
+            item = uow.load_items().get(item_id)
+            if item is None:
+                raise domain.ItemNotFound(itemId=item_id)
+            on_sale = domain.units_left(item_id, uow.load_released_batches([item_id], lock=False))
+            entry = domain.join_waitlist(item, on_sale, user_id, datetime.now(timezone.utc))
+            if not uow.add_waitlist_entry(entry):        # UNIQUE (item, customer) decides
+                raise domain.AlreadyOnWaitlist(itemId=item_id)
+        log("waitlist.joined", user_id=user_id, item_id=item_id, entry_id=entry.id)
+        return self._waitlist_dto(entry)
+
+    def my_waitlist(self, user_id):
+        with self.repo.unit_of_work() as uow:
+            return {"entries": [self._waitlist_dto(e) for e in uow.list_waitlist(user_id)]}
+
+    def leave_waitlist(self, user_id, entry_id):
+        """Leave the waitlist; a unit held for you goes to the next person."""
+        now = datetime.now(timezone.utc)
+        with self.repo.unit_of_work() as uow:
+            locked = lock_for_hold(uow, entry_id, user_id)
+            if locked is None:
+                raise domain.WaitlistEntryNotFound(entryId=entry_id)
+            entry, batches, waitlist = locked
+            if entry.leave():
+                pass_on_hold(uow, entry, batches, waitlist, now)
+            uow.save_waitlist_entry(entry)
+        log("waitlist.left", user_id=user_id, entry_id=entry_id)
+        return self._waitlist_dto(entry)
+
+    def claim_offer(self, user_id, entry_id):
+        """Order the unit held for you: an order for that one unit, paid like
+        any other. The unit was already taken out of its batch when it was
+        held, so no batch is touched here."""
+        now = datetime.now(timezone.utc)
+        with self.repo.unit_of_work() as uow:
+            entry = uow.find_waitlist_entry(entry_id, user_id, lock=True)
+            if entry is None:
+                raise domain.WaitlistEntryNotFound(entryId=entry_id)
+            item = uow.load_items()[entry.item_id]
+            order = domain.order_for_offer(entry, self._new_order_id(), item, now)
+            uow.add_order(order)
+            uow.add_outbox(domain.charge_for(order, correlation_id.get()))
+            uow.save_waitlist_entry(entry)
+        log("waitlist.claimed", user_id=user_id, entry_id=entry_id, order_id=order.id)
+        return self._order_dto(order)
+
+    def _waitlist_dto(self, entry):
+        return {"entryId": str(entry.id), "itemId": entry.item_id, "status": entry.status,
+                "joinedAt": _iso(entry.created_at),
+                "heldUntil": _iso(entry.offer_expires_at) if entry.status == domain.OFFERED
+                else None}
 
     # ---------- staff ----------
 
@@ -294,13 +349,44 @@ class OrderService:
         }
 
 
-def return_stock(uow, order):
-    """Give an order's units and bonus gifts back, in our own database.
-    Same lock order as placing an order: batches, then gifts."""
+def return_stock(uow, order, now):
+    """Give an order's units and bonus gifts back, in our own database, and
+    hand each returned unit straight to the first person waiting for it.
+    Lock order: batches, then gifts, then the waitlist (as everywhere)."""
     batches = uow.lock_batches(c.batch_id for c in order.claims)
     gifts = uow.load_bonus_stock((b.combo_id for b in order.bonuses if b.included), lock=True)
+    waitlist = uow.lock_waitlist({c.item_id for c in order.claims})
     domain.give_back(order, batches, gifts)
+    offered = domain.offer_returned_units(order, batches, waitlist, now)
     uow.save_stock(batches.values(), gifts.values())
+    for entry in offered:
+        uow.save_waitlist_entry(entry)
+        log("waitlist.offered", entry_id=entry.id, item_id=entry.item_id, user_id=entry.user_id)
+
+
+def lock_for_hold(uow, entry_id, user_id=None):
+    """Lock what a held unit touches, in the usual order: the item's batches,
+    then its waitlist. Returns (entry read again under the locks, batches by
+    id, the open entries oldest first), or None if there is no such entry."""
+    entry = uow.find_waitlist_entry(entry_id, user_id)
+    if entry is None:
+        return None
+    batches = {b.id: b for b in uow.load_released_batches([entry.item_id], lock=True)}
+    waitlist = uow.lock_waitlist([entry.item_id])
+    return uow.find_waitlist_entry(entry_id, user_id), batches, waitlist
+
+
+def pass_on_hold(uow, entry, batches, waitlist, now):
+    """The unit `entry` held goes to the next person waiting, or back on sale."""
+    batch = batches[entry.batch_id]
+    others = [e for e in waitlist if e.id != entry.id]
+    next_entry = domain.pass_on(batch, entry.item_id, others, now)
+    if next_entry is None:
+        uow.save_stock([batch], [])
+    else:
+        uow.save_waitlist_entry(next_entry)
+        log("waitlist.offered", entry_id=next_entry.id, item_id=next_entry.item_id,
+            user_id=next_entry.user_id)
 
 
 def _money(amount):

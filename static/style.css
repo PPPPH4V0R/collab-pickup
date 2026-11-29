@@ -245,6 +245,8 @@ label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 4px;
 
 .cart-actions { display: grid; gap: 8px; margin-top: 12px; }
 
+.alert.held { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+
 /* ---------- checkout ---------- */
 
 .page.checkout { max-width: 560px; }

@@ -76,6 +76,7 @@ function renderMenu() {
         ${singleNextBatch(item)}
         ${parts ? `<div class="facts">${parts}</div>` : ""}
         ${giftText(item)}
+        ${waitlistControls(item)}
         <div class="stepper">
           <button class="secondary" data-step="-1" data-item="${esc(item.id)}" ${soldOut ? "disabled" : ""}>−</button>
           <input type="number" min="0" max="50" value="${cart[item.id] || 0}"
@@ -86,12 +87,67 @@ function renderMenu() {
   }).join("");
 }
 
-// One listener for every + / − button and quantity box on the menu.
-document.getElementById("menu").addEventListener("click", event => {
-  const button = event.target.closest("button[data-step]");
+// One listener for every button on the menu: + / −, Join waitlist, Leave.
+document.getElementById("menu").addEventListener("click", async event => {
+  const button = event.target.closest("button");
   if (!button) return;
-  setQty(button.dataset.item, (cart[button.dataset.item] || 0) + Number(button.dataset.step));
-  renderMenu();
+  if (button.dataset.step) {
+    setQty(button.dataset.item, (cart[button.dataset.item] || 0) + Number(button.dataset.step));
+    renderMenu();
+  } else if (button.dataset.join || button.dataset.leave) {
+    button.disabled = true;
+    const r = button.dataset.join
+      ? await api("POST", `/items/${encodeURIComponent(button.dataset.join)}/waitlist`)
+      : await api("DELETE", `/waitlist/${button.dataset.leave}`);
+    if (!r.ok) showAlert(resultBox, "err", errorText(r.data));
+    await loadWaitlist();
+    await loadMenu();
+  }
+});
+
+// ---------- waitlist ----------
+
+let waitlist = [];         // my entries, from GET /waitlist
+
+async function loadWaitlist() {
+  const r = await api("GET", "/waitlist");
+  waitlist = r.data.entries;
+  showHeldUnits();
+}
+
+function openEntry(itemId) {
+  return waitlist.find(e => e.itemId === itemId && ["WAITING", "OFFERED"].includes(e.status));
+}
+
+// A sold-out limited item can be waited for.
+function waitlistControls(item) {
+  if (item.kind !== "single" || item.available !== 0) return "";
+  const entry = openEntry(item.id);
+  if (!entry) {
+    return `<button class="secondary small" data-join="${esc(item.id)}">Join waitlist</button>`;
+  }
+  const label = entry.status === "OFFERED" ? "Held for you" : "On the waitlist";
+  return `<div class="row"><span class="pill brand">${label}</span>` +
+         `<button class="secondary small" data-leave="${esc(entry.entryId)}">Leave</button></div>`;
+}
+
+// A unit held for me: say until when, with a way to check out.
+let heldHtml = "";
+function showHeldUnits() {
+  const held = waitlist.filter(e => e.status === "OFFERED");
+  const html = held.map(e => `
+    <div class="alert info held">
+      <span>A ${esc(itemName(e.itemId))} is held for you until ${esc(formatClock(e.heldUntil))}</span>
+      <button class="small" data-claim="${esc(e.entryId)}">Check out</button>
+    </div>`).join("");
+  if (html === heldHtml) return;                         // redraw only on a change
+  heldHtml = html;
+  document.getElementById("held").innerHTML = html;
+}
+
+document.getElementById("held").addEventListener("click", event => {
+  const button = event.target.closest("button[data-claim]");
+  if (button) location.href = `/checkout?claim=${encodeURIComponent(button.dataset.claim)}`;
 });
 
 document.getElementById("menu").addEventListener("change", event => {
@@ -180,11 +236,13 @@ function watchOrders() {
 }
 
 setInterval(async () => {
-  const waiting = orders.some(o => ON_ITS_WAY.includes(o.status));
+  const waiting = orders.some(o => ON_ITS_WAY.includes(o.status)) ||
+                  waitlist.some(e => ["WAITING", "OFFERED"].includes(e.status));
   if (document.hidden || (!waiting && Date.now() > watchUntil)) return;
-  const before = orders.map(o => o.status).join();
-  await loadOrders();
-  if (orders.map(o => o.status).join() !== before) await loadMenu();   // stock may be back
+  const before = orders.map(o => o.status).join() + waitlist.map(e => e.status).join();
+  await Promise.all([loadOrders(), loadWaitlist()]);
+  const after = orders.map(o => o.status).join() + waitlist.map(e => e.status).join();
+  if (after !== before) await loadMenu();                 // stock may be back or held
 }, 3000);
 
 function orderCard(o) {
@@ -234,5 +292,5 @@ document.getElementById("orders").addEventListener("click", async event => {
 // ---------- start ----------
 
 if (requireRole("customer", "/login")) {
-  loadMenu().then(loadOrders);
+  loadWaitlist().then(loadMenu).then(loadOrders);
 }

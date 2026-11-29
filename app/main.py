@@ -40,6 +40,12 @@ Every error has the shape `{"error": {"code", "message", "details"}}`.
 | `HTTP_ERROR` | 404/405 | Unknown URL or wrong method | No | Check the URL and method |
 | `SOLD_OUT` | 409 | Not enough units on sale now | No, not with the same key (it replays SOLD_OUT) | Order later with a NEW Idempotency-Key, e.g. when a batch opens |
 | `ORDER_NOT_CANCELLABLE` | 409 | The order is being prepared or has already ended | No | Nothing to do |
+| `ITEM_NOT_SOLD_OUT` | 409 | Waitlist: the item is still on sale | No | Order it instead |
+| `ALREADY_ON_WAITLIST` | 409 | Waitlist: you already joined it for this item | No | Nothing to do |
+| `OFFER_NOT_AVAILABLE` | 409 | Waitlist: no unit is held for you (not yet, or the hold ran out) | No | Wait, or join again later |
+| `WAITLIST_ENTRY_CLOSED` | 409 | Waitlist: the entry was already claimed or has lapsed | No | Nothing to do |
+| `WAITLIST_ENTRY_NOT_FOUND` | 404 | No such waitlist entry among yours | No | Check the entry id |
+| `WAITLIST_NOT_ALLOWED` | 422 | Only limited single items have a waitlist | No | Wait for the combo's sold-out item instead |
 | `ORDER_NOT_ADVANCEABLE` | 409 | Staff: the order has no next pickup step (not paid, or already picked up) | No | Refresh the order queue |
 | `USERNAME_TAKEN` | 409 | Someone already registered this username | No | Register with another username |
 | `ITEM_ID_TAKEN` | 409 | A menu item with this id already exists | No | Choose another id |

@@ -206,6 +206,32 @@ def test_staff_advancing_an_unknown_order_gives_404():
     assert_error_shape(response, "ORDER_NOT_FOUND")
 
 
+# ---------- waitlist ----------
+
+def test_staff_cannot_use_the_waitlist():
+    assert client.get("/waitlist", headers=STAFF).status_code == 403
+    assert client.post("/items/burger-hero/waitlist", headers=STAFF).status_code == 403
+
+
+def test_waitlist_entry_id_must_be_a_number():
+    response = client.post("/waitlist/abc/claim", headers=ALICE)
+    assert response.status_code == 400
+    assert_error_shape(response, "VALIDATION_ERROR")
+
+
+def test_waitlist_for_a_combo_gives_422():
+    # Reaches the database (reads the menu); refused by the domain rule.
+    response = client.post("/items/combo-hero-set/waitlist", headers=ALICE)
+    assert response.status_code == 422
+    assert_error_shape(response, "WAITLIST_NOT_ALLOWED")
+
+
+def test_claiming_an_entry_that_is_not_yours_gives_404():
+    response = client.post("/waitlist/999999999/claim", headers=ALICE)
+    assert response.status_code == 404
+    assert_error_shape(response, "WAITLIST_ENTRY_NOT_FOUND")
+
+
 # ---------- correlation id ----------
 
 def test_every_response_carries_a_request_id():

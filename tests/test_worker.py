@@ -85,6 +85,9 @@ class Shop:
     def order(self, key="k1"):
         return self.service.place_order("u-alice", key, HERO_SET).value["orderId"]
 
+    def order_lines(self, key, lines):
+        return self.service.place_order("u-alice", key, lines).value["orderId"]
+
     def status(self, order_id):
         return self.service.get_order("u-alice", order_id)["status"]
 

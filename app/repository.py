@@ -158,6 +158,34 @@ class UnitOfWork(ABC):
     def orders_needing_attention(self):
         """[(Order, username)] for orders whose refund failed for good."""
 
+    # ---------- waitlist ----------
+
+    @abstractmethod
+    def add_waitlist_entry(self, entry):
+        """Insert it and set entry.id; returns False (and inserts nothing) if
+        this customer already has an entry for this item."""
+
+    @abstractmethod
+    def find_waitlist_entry(self, entry_id, user_id=None, lock=False):
+        """The entry (only if it is user_id's, when given), or None."""
+
+    @abstractmethod
+    def lock_waitlist(self, item_ids):
+        """The open entries (WAITING or OFFERED) for these items, locked,
+        oldest first per item. Always locked after the batches and gifts."""
+
+    @abstractmethod
+    def save_waitlist_entry(self, entry):
+        """Write back its status, batch_id and offer_expires_at."""
+
+    @abstractmethod
+    def list_waitlist(self, user_id):
+        """The customer's entries, newest first."""
+
+    @abstractmethod
+    def lapsed_offer_ids(self, now):
+        """Ids of OFFERED entries whose hold has run out."""
+
     # ---------- idempotency records ----------
 
     @abstractmethod

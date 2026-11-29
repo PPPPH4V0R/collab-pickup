@@ -17,7 +17,7 @@ from app.config import settings
 from app.logs import correlation_id, log
 from app.payment import PaymentClient, PaymentDeclined, PaymentTimeout, PaymentUnavailable
 from app.postgres_repository import PostgresRepository, make_engine
-from app.service import return_stock
+from app.service import lock_for_hold, pass_on_hold, return_stock
 
 MAX_ATTEMPTS = 5                     # after the 5th failed try we give up
 LEASE = timedelta(seconds=60)        # a claimed entry is ours for this long
@@ -46,8 +46,10 @@ class Worker:
         self.rng = rng                       # the jitter's random numbers
 
     def run_once(self):
-        """One round: expire overdue orders, then send the entries that are due."""
+        """One round: expire overdue orders and waitlist holds, then send the
+        entries that are due."""
         self.expire_overdue()
+        self.lapse_offers()
         with self.repo.unit_of_work() as uow:
             entries = uow.claim_outbox(self.clock(), LEASE, BATCH)
         for entry in entries:
@@ -124,7 +126,7 @@ class Worker:
         with self.repo.unit_of_work() as uow:
             order = uow.lock_order(entry.order_id)
             if order.mark_failed():
-                return_stock(uow, order)
+                return_stock(uow, order, self.clock())
             uow.save_order(order)
             check_later = entry.give_up_charging(declined)
             if check_later:
@@ -207,9 +209,28 @@ class Worker:
                 if not order.is_overdue(now):        # paid or cancelled meanwhile
                     continue
                 order.expire(now)
-                return_stock(uow, order)
+                return_stock(uow, order, self.clock())
                 uow.save_order(order)
             log("order.expired", order_id=order_id)
+
+
+    def lapse_offers(self):
+        """Units held on the waitlist for too long go to the next person
+        waiting, or back on sale. One entry per transaction, locked in the
+        usual order (batches, then the waitlist)."""
+        correlation_id.set(None)
+        now = self.clock()
+        with self.repo.unit_of_work() as uow:
+            entry_ids = uow.lapsed_offer_ids(now)
+        for entry_id in entry_ids:
+            with self.repo.unit_of_work() as uow:
+                entry, batches, waitlist = lock_for_hold(uow, entry_id)
+                if not entry.offer_lapsed(now):          # claimed or left meanwhile
+                    continue
+                entry.lapse(now)
+                pass_on_hold(uow, entry, batches, waitlist, now)
+                uow.save_waitlist_entry(entry)
+            log("waitlist.lapsed", entry_id=entry_id, item_id=entry.item_id)
 
 
 def main():

@@ -1,9 +1,11 @@
 // Checkout: review the cart, place the order, then wait for the payment,
-// which the payment worker makes in the background.
+// which the payment worker makes in the background. With ?claim=<entry id>
+// it checks out the one unit held for me on the waitlist instead.
 
 let menu = [];                                   // items from GET /menu
 const cart = JSON.parse(sessionStorage.getItem("cart") || "{}");   // itemId -> qty
 const resultBox = document.getElementById("result");
+const claimId = new URLSearchParams(location.search).get("claim");
 
 function itemName(itemId) {
   const item = menu.find(i => i.id === itemId);
@@ -15,6 +17,7 @@ function itemName(itemId) {
 async function showSummary() {
   const r = await api("GET", "/menu");
   menu = r.data.items;
+  if (claimId) return showHeldUnit(r.data.readyIfOrderedNow);
   const ids = Object.keys(cart);
   if (ids.length === 0) {
     location.href = "/customer";
@@ -36,6 +39,25 @@ async function showSummary() {
   document.getElementById("pickup-name").textContent = sessionStorage.getItem("username");
 }
 
+// The unit held for me: one line, and until when it is held.
+async function showHeldUnit(readyIfOrderedNow) {
+  const r = await api("GET", "/waitlist");
+  const entry = r.data.entries.find(e => e.entryId === claimId && e.status === "OFFERED");
+  if (!entry) {
+    showAlert(resultBox, "err", "This item is no longer held for you.");
+    document.getElementById("place").disabled = true;
+    return;
+  }
+  const item = menu.find(i => i.id === entry.itemId) || { name: entry.itemId, price: "0" };
+  document.getElementById("lines").innerHTML =
+    `<li><span>1 × ${esc(item.name)}</span><span>$${Number(item.price).toFixed(2)}</span></li>`;
+  document.getElementById("total").textContent = `CAD ${Number(item.price).toFixed(2)}`;
+  document.getElementById("ready-at").textContent = formatClock(readyIfOrderedNow);
+  document.getElementById("pickup-name").textContent = sessionStorage.getItem("username");
+  document.getElementById("held-until").textContent = formatClock(entry.heldUntil);
+  document.querySelectorAll(".held").forEach(e => e.classList.remove("hidden"));
+}
+
 document.getElementById("back").addEventListener("click", () => location.href = "/customer");
 document.getElementById("to-orders").addEventListener("click", () => location.href = "/customer");
 
@@ -50,16 +72,18 @@ document.getElementById("place").addEventListener("click", async () => {
   button.disabled = true;
   hideAlert(resultBox);
   const lines = Object.keys(cart).map(itemId => ({ itemId, qty: cart[itemId] }));
-  const r = await api("POST", "/orders", {
-    body: { lines },
-    headers: { "Idempotency-Key": idempotencyKey },
-  });
+  const r = claimId
+    ? await api("POST", `/waitlist/${encodeURIComponent(claimId)}/claim`)
+    : await api("POST", "/orders", {
+        body: { lines },
+        headers: { "Idempotency-Key": idempotencyKey },
+      });
   if (!r.ok) {
     showAlert(resultBox, "err", orderErrorText(r.data));
     button.disabled = false;
     return;
   }
-  sessionStorage.removeItem("cart");
+  if (!claimId) sessionStorage.removeItem("cart");
   waitForPayment(r.data.orderId);
 });
 

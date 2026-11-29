@@ -6,7 +6,7 @@
 # as with a database row.
 import copy
 from datetime import datetime, timezone
-from app.domain import IN_PROGRESS, OUTBOX_PENDING, PENDING_PAYMENT
+from app.domain import IN_PROGRESS, OFFERED, OUTBOX_PENDING, PENDING_PAYMENT, WAITING
 from app.repository import DuplicateRequest, Repository, UnitOfWork
 
 
@@ -22,6 +22,7 @@ class MemoryRepository(Repository):
             "orders": {},
             "outcomes": {},              # (user_id, key) -> (request_hash, outcome)
             "outbox": {},                # entry id -> OutboxEntry
+            "waitlist": {},              # entry id -> WaitlistEntry
         }
 
     def unit_of_work(self):
@@ -173,6 +174,41 @@ class MemoryUnitOfWork(UnitOfWork):
         flagged = sorted((o for o in self.data["orders"].values() if o.needs_attention),
                          key=lambda o: o.created_at)
         return [(copy.deepcopy(o), names.get(o.user_id)) for o in flagged]
+
+    # ---------- waitlist ----------
+
+    def add_waitlist_entry(self, entry):
+        if any(e.item_id == entry.item_id and e.user_id == entry.user_id
+               for e in self.data["waitlist"].values()):
+            return False
+        entry.id = len(self.data["waitlist"]) + 1
+        self.data["waitlist"][entry.id] = copy.deepcopy(entry)
+        return True
+
+    def find_waitlist_entry(self, entry_id, user_id=None, lock=False):
+        entry = self.data["waitlist"].get(entry_id)
+        if entry is None or (user_id is not None and entry.user_id != user_id):
+            return None
+        return copy.deepcopy(entry)
+
+    def lock_waitlist(self, item_ids):
+        wanted = set(item_ids)
+        entries = [e for e in self.data["waitlist"].values()
+                   if e.item_id in wanted and e.status in (WAITING, OFFERED)]
+        entries.sort(key=lambda e: (e.item_id, e.created_at, e.id))
+        return copy.deepcopy(entries)
+
+    def save_waitlist_entry(self, entry):
+        self.data["waitlist"][entry.id] = copy.deepcopy(entry)
+
+    def list_waitlist(self, user_id):
+        mine = [e for e in self.data["waitlist"].values() if e.user_id == user_id]
+        mine.sort(key=lambda e: (e.created_at, e.id), reverse=True)
+        return copy.deepcopy(mine)
+
+    def lapsed_offer_ids(self, now):
+        return sorted(e.id for e in self.data["waitlist"].values()
+                      if e.status == OFFERED and e.offer_expires_at <= now)
 
     # ---------- idempotency records ----------
 

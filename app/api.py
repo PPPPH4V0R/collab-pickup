@@ -21,6 +21,12 @@ STATUS = {
     "SOLD_OUT": 409,
     "ORDER_NOT_CANCELLABLE": 409,
     "ORDER_NOT_ADVANCEABLE": 409,
+    "ITEM_NOT_SOLD_OUT": 409,
+    "ALREADY_ON_WAITLIST": 409,
+    "OFFER_NOT_AVAILABLE": 409,
+    "WAITLIST_ENTRY_CLOSED": 409,
+    "WAITLIST_ENTRY_NOT_FOUND": 404,
+    "WAITLIST_NOT_ALLOWED": 422,
     "USERNAME_TAKEN": 409,
     "ITEM_ID_TAKEN": 409,
     "PER_ORDER_LIMIT": 422,
@@ -109,6 +115,42 @@ def cancel_order(order_id: str = Path(pattern=schemas.ID_PATTERN),
     paid order is refunded.
     Cancelling an already cancelled order returns it unchanged."""
     return service.cancel_order(user.id, order_id)
+
+
+# ---------- waitlist ----------
+
+ENTRY_ID = r"^\d{1,18}$"
+
+
+@router.post("/items/{item_id}/waitlist", status_code=201, response_model=schemas.WaitlistEntryOut,
+             responses=errors(400, 401, 403, 404, 409, 422), tags=["waitlist"])
+def join_waitlist(item_id: str = Path(pattern=schemas.ID_PATTERN),
+                  user: User = Depends(require_role("customer"))):
+    """Wait for a sold-out limited single item. When a unit comes back it is
+    held for the first person waiting, who then has a short time to claim it."""
+    return service.join_waitlist(user.id, item_id)
+
+
+@router.get("/waitlist", response_model=schemas.WaitlistResponse,
+            responses=errors(401, 403), tags=["waitlist"])
+def my_waitlist(user: User = Depends(require_role("customer"))):
+    return service.my_waitlist(user.id)
+
+
+@router.delete("/waitlist/{entry_id}", response_model=schemas.WaitlistEntryOut,
+               responses=errors(400, 401, 403, 404, 409), tags=["waitlist"])
+def leave_waitlist(entry_id: str = Path(pattern=ENTRY_ID),
+                   user: User = Depends(require_role("customer"))):
+    """Leave the waitlist. A unit held for you goes to the next person."""
+    return service.leave_waitlist(user.id, int(entry_id))
+
+
+@router.post("/waitlist/{entry_id}/claim", status_code=201, response_model=schemas.OrderResponse,
+             responses=errors(400, 401, 403, 404, 409), tags=["waitlist"])
+def claim_offer(entry_id: str = Path(pattern=ENTRY_ID),
+                user: User = Depends(require_role("customer"))):
+    """Order the unit held for you (one unit), paid like any order."""
+    return service.claim_offer(user.id, int(entry_id))
 
 
 # ---------- staff ----------

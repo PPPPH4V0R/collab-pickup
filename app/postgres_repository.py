@@ -3,7 +3,8 @@
 # database transaction, held on one pooled connection.
 import json
 from sqlalchemy import create_engine, text
-from app.domain import Item, Batch, BonusStock, Order, OrderLine, Claim, Bonus, OutboxEntry
+from app.domain import (Item, Batch, BonusStock, Order, OrderLine, Claim, Bonus, OutboxEntry,
+                        WaitlistEntry)
 from app.repository import DuplicateRequest, Repository, UnitOfWork
 
 
@@ -279,6 +280,52 @@ class PostgresUnitOfWork(UnitOfWork):
         rows = self._run("SELECT o.*, u.username FROM orders o JOIN users u ON u.id = o.user_id"
                          " WHERE o.needs_attention ORDER BY o.created_at").mappings().all()
         return [(self._to_order(r), r["username"]) for r in rows]
+
+    # ---------- waitlist ----------
+
+    WAITLIST_COLUMNS = "id, item_id, user_id, status, created_at, batch_id, offer_expires_at"
+
+    def add_waitlist_entry(self, entry):
+        # UNIQUE (item_id, user_id) decides between two joins at once.
+        entry.id = self._run(
+            "INSERT INTO waitlist_entries (item_id, user_id, status, created_at)"
+            " VALUES (:i, :u, :s, :at) ON CONFLICT (item_id, user_id) DO NOTHING RETURNING id",
+            {"i": entry.item_id, "u": entry.user_id, "s": entry.status,
+             "at": entry.created_at}).scalar()
+        return entry.id is not None
+
+    def find_waitlist_entry(self, entry_id, user_id=None, lock=False):
+        sql = f"SELECT {self.WAITLIST_COLUMNS} FROM waitlist_entries WHERE id = :id"
+        if user_id is not None:
+            sql += " AND user_id = :u"                 # only your own entry
+        if lock:
+            sql += " FOR UPDATE"
+        row = self._run(sql, {"id": entry_id, "u": user_id}).mappings().first()
+        return WaitlistEntry(**row) if row else None
+
+    def lock_waitlist(self, item_ids):
+        rows = self._run(f"SELECT {self.WAITLIST_COLUMNS} FROM waitlist_entries"
+                         " WHERE item_id = ANY(:ids) AND status IN ('WAITING', 'OFFERED')"
+                         " ORDER BY item_id, created_at, id FOR UPDATE",
+                         {"ids": list(item_ids)}).mappings()
+        return [WaitlistEntry(**r) for r in rows]
+
+    def save_waitlist_entry(self, entry):
+        self._run("UPDATE waitlist_entries SET status = :s, batch_id = :b, offer_expires_at = :e"
+                  " WHERE id = :id",
+                  {"s": entry.status, "b": entry.batch_id, "e": entry.offer_expires_at,
+                   "id": entry.id})
+
+    def list_waitlist(self, user_id):
+        rows = self._run(f"SELECT {self.WAITLIST_COLUMNS} FROM waitlist_entries"
+                         " WHERE user_id = :u ORDER BY created_at DESC, id DESC",
+                         {"u": user_id}).mappings()
+        return [WaitlistEntry(**r) for r in rows]
+
+    def lapsed_offer_ids(self, now):
+        return list(self._run("SELECT id FROM waitlist_entries WHERE status = 'OFFERED'"
+                              " AND offer_expires_at <= :now ORDER BY id",
+                              {"now": now}).scalars())
 
     # ---------- idempotency records ----------
 

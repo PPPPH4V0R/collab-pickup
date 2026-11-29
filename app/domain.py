@@ -38,6 +38,18 @@ CURRENCY = "CAD"
 PAYMENT_WINDOW = timedelta(minutes=15)    # how long the customer has to pay
 PREP_TIME = timedelta(minutes=15)         # from placing an order to ready for pickup
 
+# Waitlist entries. The life of an entry:
+#   WAITING -> OFFERED   a unit came back and is held for this person
+#   OFFERED -> CLAIMED   they ordered it
+#   OFFERED -> LAPSED    they did not order it in time; it goes to the next person
+#   WAITING / OFFERED -> LEFT   they left the waitlist
+WAITING = "WAITING"
+OFFERED = "OFFERED"
+CLAIMED = "CLAIMED"
+LAPSED = "LAPSED"
+LEFT = "LEFT"
+OFFER_WINDOW = timedelta(minutes=10)      # how long a unit is held for the first in line
+
 
 # ---------- errors: each rule violation has a stable, machine-readable code ----------
 
@@ -108,6 +120,36 @@ class ItemIdTaken(DomainError):
 class NotACombo(DomainError):
     code = "NOT_A_COMBO"
     message = "Bonus gifts belong to combos; this item is not a combo."
+
+
+class WaitlistNotAllowed(DomainError):
+    code = "WAITLIST_NOT_ALLOWED"
+    message = "Only limited single items have a waitlist."
+
+
+class ItemNotSoldOut(DomainError):
+    code = "ITEM_NOT_SOLD_OUT"
+    message = "This item is still on sale; order it instead."
+
+
+class AlreadyOnWaitlist(DomainError):
+    code = "ALREADY_ON_WAITLIST"
+    message = "You have already joined the waitlist for this item."
+
+
+class WaitlistEntryNotFound(DomainError):
+    code = "WAITLIST_ENTRY_NOT_FOUND"
+    message = "No such waitlist entry."
+
+
+class OfferNotAvailable(DomainError):
+    code = "OFFER_NOT_AVAILABLE"
+    message = "No unit is held for this waitlist entry (not yet, or no longer)."
+
+
+class WaitlistEntryClosed(DomainError):
+    code = "WAITLIST_ENTRY_CLOSED"
+    message = "This waitlist entry has already been used or has lapsed."
 
 
 class InvalidTransition(DomainError):
@@ -306,6 +348,105 @@ def refund_for(order, correlation_id):
                        {"chargeId": order.charge_id, "amount": f"{order.total:.2f}",
                         "currency": order.currency},
                        correlation_id)
+
+
+class WaitlistEntry:
+    """One customer waiting for one unit of a sold-out limited item."""
+    def __init__(self, id, item_id, user_id, status, created_at,
+                 batch_id=None, offer_expires_at=None):
+        self.id, self.item_id, self.user_id = id, item_id, user_id
+        self.status, self.created_at = status, created_at
+        self.batch_id = batch_id                   # where the held unit belongs
+        self.offer_expires_at = offer_expires_at   # held for them until then
+
+    def offer(self, batch_id, now):
+        """A unit of this item came back: hold it for this person."""
+        if self.status != WAITING:
+            raise InvalidTransition(entryId=self.id, status=self.status)
+        self.status, self.batch_id = OFFERED, batch_id
+        self.offer_expires_at = now + OFFER_WINDOW
+
+    def offer_lapsed(self, now):
+        return self.status == OFFERED and now >= self.offer_expires_at
+
+    def lapse(self, now):
+        """The hold ran out before they ordered."""
+        if not self.offer_lapsed(now):
+            raise InvalidTransition(entryId=self.id, status=self.status)
+        self.status = LAPSED
+
+    def leave(self):
+        """They leave the waitlist. Returns True when they were holding a
+        unit that must now go to someone else. Leaving twice changes nothing."""
+        if self.status == LEFT:
+            return False
+        if self.status not in (WAITING, OFFERED):
+            raise WaitlistEntryClosed(entryId=self.id, status=self.status)
+        holding = self.status == OFFERED
+        self.status = LEFT
+        return holding
+
+    def claim(self, now):
+        """They order the unit held for them, before the hold runs out."""
+        if self.status != OFFERED or now >= self.offer_expires_at:
+            raise OfferNotAvailable(entryId=self.id, status=self.status)
+        self.status = CLAIMED
+
+
+def join_waitlist(item, units_on_sale, user_id, now):
+    """Anyone may wait for a limited single item, but only while it is sold
+    out (otherwise they can simply order it). A combo is sold out because one
+    of its items is: wait for that item."""
+    if item.is_combo or not item.limited:
+        raise WaitlistNotAllowed(itemId=item.id)
+    if units_on_sale > 0:
+        raise ItemNotSoldOut(itemId=item.id, available=units_on_sale)
+    return WaitlistEntry(None, item.id, user_id, WAITING, now)
+
+
+def offer_returned_units(order, batches, waitlist, now):
+    """Called right after give_back(), in the same transaction: each unit of
+    a limited item that came back goes straight to the first person waiting
+    for it, so it never shows as on sale and nobody else can take it.
+    Its batch gives the unit up again (remaining - 1); the entry holds it.
+    waitlist: the entries for these items, oldest first.
+    Returns the entries that got a unit."""
+    offered = []
+    for claim in order.claims:
+        for _ in range(claim.qty):
+            entry = first_waiting(waitlist, claim.item_id)
+            if entry is None:
+                break                              # nobody waiting: the unit stays on sale
+            batches[claim.batch_id].remaining -= 1
+            entry.offer(claim.batch_id, now)
+            offered.append(entry)
+    return offered
+
+
+def pass_on(batch, item_id, waitlist, now):
+    """A held unit was given up (the offer lapsed, or its holder left). The
+    next person waiting gets it; if nobody is waiting it goes back on sale.
+    Returns the entry that got it, or None."""
+    entry = first_waiting(waitlist, item_id)
+    if entry is None:
+        batch.remaining += 1
+        return None
+    entry.offer(batch.id, now)
+    return entry
+
+
+def first_waiting(waitlist, item_id):
+    return next((e for e in waitlist if e.item_id == item_id and e.status == WAITING), None)
+
+
+def order_for_offer(entry, order_id, item, now):
+    """The holder of an offer orders it: an order for that one unit, taken
+    from the unit held for them (no batch changes), paid like any order."""
+    entry.claim(now)
+    return Order(order_id, entry.user_id, PENDING_PAYMENT, item.price, CURRENCY,
+                 now + PAYMENT_WINDOW, now, [OrderLine(item.id, 1, item.price)],
+                 [Claim(entry.batch_id, item.id, 1)], [],
+                 ready_estimate=ready_estimate(now))
 
 
 # ---------- rules for placing an order ----------

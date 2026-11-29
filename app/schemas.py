@@ -170,6 +170,19 @@ class BonusGiftsRequest(BaseModel):
     quantity: int = Field(ge=1, le=1000)
 
 
+class WaitlistEntryOut(BaseModel):
+    entryId: str
+    itemId: str
+    status: str = Field(description="WAITING, OFFERED, CLAIMED, LAPSED or LEFT")
+    joinedAt: str
+    heldUntil: str | None = Field(description="While OFFERED: a unit is held for you until "
+                                              "then; claim it before.")
+
+
+class WaitlistResponse(BaseModel):
+    entries: list[WaitlistEntryOut]
+
+
 class AttentionOrder(BaseModel):
     """An order that will not go ahead and that automatic handling could not
     settle: its refund failed for good (chargeId set), or we never found out
