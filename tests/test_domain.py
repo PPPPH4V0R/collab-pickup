@@ -251,6 +251,31 @@ def test_failed_refund_flags_the_order_for_a_person():
     assert cancelled.needs_attention and cancelled.status == CANCELLED
 
 
+def test_order_with_an_unknown_payment_can_be_flagged():
+    failed = order_in(FAILED)                      # no charge known, but maybe one exists
+    failed.flag_for_attention()
+    assert failed.needs_attention
+
+
+def test_an_order_going_ahead_is_never_flagged():
+    for status in (PENDING_PAYMENT, PAID):
+        with pytest.raises(InvalidTransition):
+            order_in(status, "ch_1").flag_for_attention()
+
+
+def test_giving_up_after_a_decline_closes_the_charge():
+    entry = charge_for(order_in(PENDING_PAYMENT), "req_1")
+    assert entry.give_up_charging(declined=True) is False
+    assert entry.status == "FAILED"
+
+
+def test_giving_up_without_an_answer_keeps_checking():
+    entry = charge_for(order_in(PENDING_PAYMENT), "req_1")
+    entry.attempts = 5
+    assert entry.give_up_charging(declined=False) is True
+    assert (entry.status, entry.attempts) == ("PENDING", 0)
+
+
 def test_outbox_entries_use_one_key_per_order_and_kind():
     paid = order_in(PAID, "ch_1")
     charge, refund = charge_for(paid, "req_1"), refund_for(paid, "req_1")

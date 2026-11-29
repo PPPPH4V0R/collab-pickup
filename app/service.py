@@ -211,7 +211,8 @@ class OrderService:
             return self._menu_entry_now(uow, item_id)
 
     def orders_needing_attention(self):
-        """The automatic refund failed for good; a person has to pay these back."""
+        """Refunds that failed for good, and payments we could not confirm
+        either way: a person checks these with the provider."""
         with self.repo.unit_of_work() as uow:
             flagged = uow.orders_needing_attention()
         return {"orders": [{"orderId": o.id, "customer": username, "status": o.status,

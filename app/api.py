@@ -133,7 +133,8 @@ def add_menu_item(body: schemas.NewItemRequest, user: User = Depends(require_rol
 @router.get("/staff/orders-needing-attention", response_model=schemas.AttentionListResponse,
             responses=errors(401, 403), tags=["staff"])
 def orders_needing_attention(user: User = Depends(require_role("staff"))):
-    """Orders whose refund failed after every retry, oldest first."""
+    """Orders that automatic handling could not settle, oldest first: a refund
+    that failed after every retry, or a payment whose outcome is unknown."""
     return service.orders_needing_attention()
 
 

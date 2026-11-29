@@ -3,21 +3,21 @@ Demo data reset. API http://127.0.0.1:8001, MockPay http://127.0.0.1:4001
 === 1. Charge succeeds (MockPay mode: ok) ===
   stock before : 10 burgers on sale, 3 gifts left
   placed       : PENDING_PAYMENT, CAD 19.00 -- 9 burgers on sale, 2 gifts left
-  +0.7 s       : PAID
+  +0.3 s       : PAID
   stock after  : 9 burgers on sale, 2 gifts left  (the order keeps its burger and gift)
 
 === 2. Card declined (MockPay mode: decline) ===
   stock before : 9 burgers on sale, 2 gifts left
   placed       : PENDING_PAYMENT, CAD 19.00 -- 8 burgers on sale, 1 gift left
-  +1.1 s       : FAILED
+  +1.0 s       : FAILED
   stock after  : 9 burgers on sale, 2 gifts left  (given back)
 
 === 3. MockPay answers after the worker's 2 s timeout (MockPay mode: timeout) ===
   stock before : 9 burgers on sale, 2 gifts left
   placed       : PENDING_PAYMENT, CAD 19.00 -- 8 burgers on sale, 1 gift left
-  +3.0 s       : PAID
-  MockPay      : one charge for key charge-ord_06a26053698a00e3: ch_8f36f96168
-  our order    : charge_id ch_8f36f96168 -- the worker asked instead of charging again
+  +3.2 s       : PAID
+  MockPay      : one charge for key charge-ord_3f01fdc1aedb1820: ch_72b7ad2b42
+  our order    : charge_id ch_72b7ad2b42 -- the worker asked instead of charging again
 
 === 4. MockPay is down until the payment window closes (MockPay mode: down) ===
   stock before : 8 burgers on sale, 1 gift left
@@ -25,7 +25,7 @@ Demo data reset. API http://127.0.0.1:8001, MockPay http://127.0.0.1:4001
   try 1        : failed (provider answered 503), next try in 1 s
   try 2        : failed (provider answered 503), next try in 2 s
   time passes  : the payment window closes
-  +1.1 s       : EXPIRED
+  +1.0 s       : EXPIRED
   stock after  : 8 burgers on sale, 1 gift left  (given back)
   -- MockPay comes back --
   charge       : not sent: the order had expired, and MockPay has no charge from an earlier try
@@ -39,12 +39,25 @@ Demo data reset. API http://127.0.0.1:8001, MockPay http://127.0.0.1:4001
   +1.0 s       : EXPIRED
   stock after  : 8 burgers on sale, 1 gift left  (given back)
   -- MockPay answers again --
-  +5.0 s       : REFUNDED
-  MockPay      : charge ch_fe67a40b6e was made by try 1; the worker only looked it up,
+  +5.1 s       : REFUNDED
+  MockPay      : charge ch_20bbae871b was made by try 1; the worker only looked it up,
                : sent no new charge, and refunded it because the order had expired
   stock after  : 8 burgers on sale, 1 gift left  (unchanged: given back only once)
 
-=== 6. Customer cancels a paid order (MockPay mode: ok) ===
+=== 6. The charge is made, but no answer comes for all 5 tries (MockPay mode: timeout_all) ===
+  stock before : 8 burgers on sale, 1 gift left
+  placed       : PENDING_PAYMENT, CAD 19.00 -- 7 burgers on sale, 0 gifts left
+  try 1        : failed (no answer within 2.0 s), next try in 1 s
+  try 2        : failed (no answer within 2.0 s), next try in 2 s
+  try 3        : failed (no answer within 2.0 s), next try in 4 s
+  try 4        : failed (no answer within 2.0 s), next try in 8 s
+  +12.0 s      : FAILED
+  stock after  : 8 burgers on sale, 1 gift left  (given back: nobody waits for an unknown payment)
+  -- MockPay answers again; the worker is still checking for the money --
+  +1.9 s       : REFUNDED
+  MockPay      : charge ch_e8b3bcb839 from try 1 was found and refunded
+
+=== 7. Customer cancels a paid order (MockPay mode: ok) ===
   stock before : 8 burgers on sale, 1 gift left
   placed       : PENDING_PAYMENT, CAD 19.00 -- 7 burgers on sale, 0 gifts left
   +1.0 s       : PAID
@@ -52,13 +65,13 @@ Demo data reset. API http://127.0.0.1:8001, MockPay http://127.0.0.1:4001
   stock now    : 8 burgers on sale, 1 gift left  (given back)
   +1.0 s       : REFUNDED
 
-=== 7. Refund keeps failing (MockPay mode: ok) ===
+=== 8. Refund keeps failing (MockPay mode: ok) ===
   stock before : 8 burgers on sale, 1 gift left
   placed       : PENDING_PAYMENT, CAD 19.00 -- 7 burgers on sale, 0 gifts left
   +0.7 s       : PAID
   MockPay mode : refund_fail
   cancel       : CANCELLED
   refund       : gave up after 5 tries: provider answered 503
-  staff list   : alice, CAD 19.00, charge ch_6773896054 -- a person refunds it by hand
+  staff list   : alice, CAD 19.00, charge ch_ced4cb62ab -- a person refunds it by hand
 
 MockPay is back in mode ok.

@@ -49,7 +49,7 @@ document.getElementById("refresh").addEventListener("click", () => {
   loadAttention();
 });
 
-// ---------- orders needing attention: refunds that failed for good ----------
+// ---------- orders needing attention: refunds that failed, payments not confirmed ----------
 
 const STATUS_LABEL = { CANCELLED: "Cancelled", EXPIRED: "Expired", FAILED: "Payment failed" };
 
@@ -57,15 +57,16 @@ async function loadAttention() {
   const r = await api("GET", "/staff/orders-needing-attention");
   const orders = r.data.orders;
   document.getElementById("attention").innerHTML = orders.length === 0
-    ? `<tr><td colspan="6" class="empty">Nothing needs attention.</td></tr>`
+    ? `<tr><td colspan="7" class="empty">Nothing needs attention.</td></tr>`
     : orders.map(o => `
       <tr>
         <td>${esc(formatTime(o.createdAt))}</td>
         <td>${esc(o.customer)}</td>
+        <td>${o.chargeId ? "Refund failed" : "Payment not confirmed"}</td>
         <td><span class="pill err">${esc(STATUS_LABEL[o.status] || o.status)}</span></td>
         <td class="num">${esc(o.currency)} ${esc(o.total)}</td>
         <td class="mono">${esc(o.orderId)}</td>
-        <td class="mono">${esc(o.chargeId)}</td>
+        <td class="mono">${o.chargeId ? esc(o.chargeId) : "—"}</td>
       </tr>`).join("");
 }
 

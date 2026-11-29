@@ -14,8 +14,8 @@
 #   timeout     the charge is made, but the answer comes after 10 s
 #               (longer than the caller waits): the caller cannot tell
 #               whether it was charged
-#   timeout_all like timeout, and looking a charge up is just as slow:
-#               the caller cannot even find out
+#   timeout_all like timeout, and every other charge call (a repeat, a
+#               lookup) is just as slow: the caller cannot even find out
 #   down        every call fails with 503
 #   refund_fail refunds fail with 503; charges still succeed
 #
@@ -60,6 +60,8 @@ def create_charge(body: dict, idempotency_key: str = Header(),
                   x_request_id: str | None = Header(default=None)):
     if idempotency_key in CHARGES:                  # a retry: same key, same charge
         log("charge.replayed", key=idempotency_key, correlation_id=x_request_id)
+        if state["mode"] == "timeout_all":
+            time.sleep(10)
         return answer(200, CHARGES[idempotency_key])
 
     mode = state["mode"]

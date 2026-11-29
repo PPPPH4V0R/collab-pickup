@@ -21,7 +21,7 @@ class FakeProvider:
     def __init__(self):
         self.mode = "ok"
         self.charges, self.refunds = {}, {}      # idempotency key -> id
-        self.charge_calls = 0
+        self.charge_calls = self.lookups = 0
         self.during_charge = None
 
     def charge(self, key, amount, currency, request_id):
@@ -38,6 +38,7 @@ class FakeProvider:
         return self.charges[key]
 
     def find_charge(self, key, request_id):
+        self.lookups += 1
         if self.mode == "down":
             raise PaymentUnavailable("503")
         if self.mode == "timeout_all":
@@ -161,6 +162,46 @@ def test_retries_back_off_then_give_up(shop):
     assert shop.provider.charge_calls == MAX_ATTEMPTS
     assert shop.status(order_id) == "FAILED"
     assert shop.stock() == (10, 3)
+
+
+def test_declined_charge_is_never_looked_up(shop):
+    shop.provider.mode = "decline"                 # a decline is certain: no money moved
+    order_id = shop.order()
+    shop.run_until_quiet()
+    assert shop.status(order_id) == "FAILED"
+    assert shop.provider.lookups == 0 and shop.flagged() == []
+
+
+def fail_five_tries(shop):
+    """Run the worker through the five tries, moving past each backoff."""
+    for _ in range(MAX_ATTEMPTS):
+        shop.worker.run_once()
+        shop.clock.advance(seconds=10)
+
+
+def test_charge_made_but_never_confirmed_is_found_later_and_refunded(shop):
+    shop.provider.mode = "timeout_all"             # charged, but no answer for 5 tries
+    order_id = shop.order()
+    fail_five_tries(shop)
+    assert shop.status(order_id) == "FAILED"       # nobody waits: stock goes back
+    assert shop.stock() == (10, 3)
+    shop.provider.mode = "ok"
+    shop.run_until_quiet()                         # still checking: finds the charge
+    assert shop.status(order_id) == "REFUNDED"
+    assert shop.provider.charge_calls == MAX_ATTEMPTS     # no charge after giving up
+    assert len(shop.provider.charges) == 1 and len(shop.provider.refunds) == 1
+    assert shop.stock() == (10, 3)                 # given back once, not twice
+
+
+def test_charge_never_confirmed_and_never_found_goes_to_staff(shop):
+    shop.provider.mode = "timeout_all"             # the provider never answers again
+    order_id = shop.order()
+    fail_five_tries(shop)
+    fail_five_tries(shop)                          # five lookups fail too
+    assert shop.status(order_id) == "FAILED"
+    assert shop.flagged() == [order_id]
+    listed = shop.service.orders_needing_attention()["orders"][0]
+    assert listed["chargeId"] is None              # staff check it with the provider
 
 
 def test_provider_recovering_before_the_last_try_still_pays(shop):

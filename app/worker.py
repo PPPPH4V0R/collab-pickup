@@ -70,7 +70,7 @@ class Worker:
                                             entry.correlation_id)
         except PaymentDeclined:
             log("charge.declined", order_id=entry.order_id)
-            self._charge_failed(entry, "declined")
+            self._charge_failed(entry, "declined", declined=True)
             return
         except PaymentTimeout:
             # No answer in time: the charge may or may not have happened.
@@ -82,9 +82,10 @@ class Worker:
         self._charged(entry, charge_id)
 
     def _charge_for_ended_order(self, entry):
-        """The order expired or was cancelled before we charged it. Send no
-        new charge; only ask whether an earlier try (one that timed out)
-        went through. If it did, record it, which queues a refund."""
+        """The order expired, was cancelled, or failed without an answer
+        before we could charge it. Send no new charge; only ask whether an
+        earlier try (one that timed out) went through. If it did, record it,
+        which queues a refund."""
         charge_id = self.payment.find_charge(entry.idempotency_key, entry.correlation_id)
         if charge_id is not None:
             self._charged(entry, charge_id)
@@ -107,19 +108,23 @@ class Worker:
         log("charge.succeeded", order_id=order.id, charge_id=charge_id,
             order_status=order.status, refund_queued=order.owes_refund)
 
-    def _charge_failed(self, entry, reason):
+    def _charge_failed(self, entry, reason, declined):
         """Declined, or still failing after the last try: the order fails and
         its units and gifts go back (unless it had already ended and given
-        them back)."""
+        them back), so nobody waits for it. Unless it was declined, the entry
+        stays open to find out later whether the customer was charged."""
         with self.repo.unit_of_work() as uow:
             order = uow.lock_order(entry.order_id)
             if order.mark_failed():
                 return_stock(uow, order)
             uow.save_order(order)
-            entry.status, entry.last_error = domain.OUTBOX_FAILED, reason
+            check_later = entry.give_up_charging(declined)
+            if check_later:
+                entry.next_attempt_at = self.clock() + backoff(1)
+            entry.last_error = reason
             uow.save_outbox(entry)
         log("charge.failed", level="warning", order_id=order.id, reason=reason,
-            order_status=order.status)
+            order_status=order.status, will_check_charge=check_later)
 
     # ---------- refunds ----------
 
@@ -135,25 +140,28 @@ class Worker:
             uow.save_outbox(entry)
         log("refund.succeeded", order_id=order.id, refund_id=refund_id)
 
-    def _refund_failed(self, entry, reason):
-        """Automatic compensation is exhausted: flag the order so staff see
-        it and pay the customer back by hand."""
+    # ---------- the human step ----------
+
+    def _hand_to_staff(self, entry, reason):
+        """Automatic handling is exhausted: the refund keeps failing, or we
+        cannot even find out whether the customer was charged. Flag the
+        order so staff see it, check with the provider and pay the customer
+        back by hand."""
         with self.repo.unit_of_work() as uow:
             order = uow.lock_order(entry.order_id)
             order.flag_for_attention()
             uow.save_order(order)
             entry.status, entry.last_error = domain.OUTBOX_FAILED, reason
             uow.save_outbox(entry)
-        log("refund.gave_up", level="error", order_id=order.id, reason=reason,
-            needs_attention=True)
+        log("handed_to_staff", level="error", order_id=order.id, kind=entry.kind,
+            reason=reason, needs_attention=True)
 
     # ---------- retries ----------
 
     def _failed_try(self, entry, error):
         entry.attempts += 1
         if entry.attempts >= MAX_ATTEMPTS:
-            give_up = self._charge_failed if entry.kind == domain.CHARGE else self._refund_failed
-            give_up(entry, f"gave up after {entry.attempts} tries: {error}")
+            self._give_up(entry, f"gave up after {entry.attempts} tries: {error}")
             return
         entry.next_attempt_at = self.clock() + backoff(entry.attempts)
         entry.last_error = error
@@ -161,6 +169,18 @@ class Worker:
             uow.save_outbox(entry)
         log("retry.scheduled", level="warning", order_id=entry.order_id, kind=entry.kind,
             attempt=entry.attempts, retry_in_s=backoff(entry.attempts).seconds, error=error)
+
+    def _give_up(self, entry, reason):
+        """Out of tries. A charge for an order still awaiting payment fails
+        the order (and keeps checking for the money); a lookup for an ended
+        order, or a refund, goes to staff."""
+        if entry.kind == domain.CHARGE:
+            with self.repo.unit_of_work() as uow:
+                order = uow.find_order(entry.order_id)
+            if order.may_be_charged:
+                self._charge_failed(entry, reason, declined=False)
+                return
+        self._hand_to_staff(entry, reason)
 
     # ---------- expiry ----------
 

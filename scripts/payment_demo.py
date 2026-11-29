@@ -9,8 +9,10 @@
 #                                            MockPay recovers: no charge is sent for it
 #   5. charged, but no answer at all,     -> EXPIRED, stock back; MockPay answers again:
 #      payment window ends                   the worker finds the charge and refunds it
-#   6. paid order cancelled               -> CANCELLED, stock back -> REFUNDED
-#   7. refund keeps failing               -> on the staff list of orders needing attention
+#   6. charged, but no answer for all     -> FAILED, stock back (nobody waits); the worker
+#      5 tries                               keeps looking: finds the charge -> REFUNDED
+#   7. paid order cancelled               -> CANCELLED, stock back -> REFUNDED
+#   8. refund keeps failing               -> on the staff list of orders needing attention
 #
 # Failures are switched on MockPay itself (POST /admin/mode), never in our API.
 # Needs the three processes running (start.bat). It resets the demo data first.
@@ -104,7 +106,7 @@ def branch(title, mode):
     show("stock before", stock())
 
 
-# ---------- the seven branches ----------
+# ---------- the eight branches ----------
 
 def charge_succeeds():
     branch("1. Charge succeeds", "ok")
@@ -182,8 +184,21 @@ def charged_but_never_told():
     show("stock after", stock() + "  (unchanged: given back only once)")
 
 
+def never_confirmed():
+    branch("6. The charge is made, but no answer comes for all 5 tries", "timeout_all")
+    order_id = place()
+    watch_tries(order_id, 4)
+    wait_for_status(order_id, "FAILED")
+    show("stock after", stock() + "  (given back: nobody waits for an unknown payment)")
+    print("  -- MockPay answers again; the worker is still checking for the money --")
+    set_mode("ok")
+    wait_for_status(order_id, "REFUNDED")
+    charge = httpx.get(f"{PAY}/charges/charge-{order_id}").json()
+    show("MockPay", f"charge {charge['id']} from try 1 was found and refunded")
+
+
 def cancel_after_paying():
-    branch("6. Customer cancels a paid order", "ok")
+    branch("7. Customer cancels a paid order", "ok")
     order_id = place()
     wait_for_status(order_id, "PAID")
     cancelled = httpx.post(f"{API}/orders/{order_id}/cancel", headers=ALICE).json()
@@ -193,7 +208,7 @@ def cancel_after_paying():
 
 
 def refund_keeps_failing():
-    branch("7. Refund keeps failing", "ok")
+    branch("8. Refund keeps failing", "ok")
     order_id = place()
     wait_for_status(order_id, "PAID")
     set_mode("refund_fail")
@@ -222,6 +237,7 @@ if __name__ == "__main__":
     answer_too_late()
     provider_down()
     charged_but_never_told()
+    never_confirmed()
     cancel_after_paying()
     refund_keeps_failing()
     print("\nMockPay is back in mode ok.")

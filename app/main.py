@@ -1,6 +1,6 @@
 # Wiring: build the layers, create the FastAPI app, turn every error into
 # the one error shape of the contract, add the health checks and serve
-# the three test pages.
+# the four web pages (customer and staff sign-in, customer site, staff site).
 # Run: uvicorn app.main:app --host 127.0.0.1 --port 8000
 import re
 import time

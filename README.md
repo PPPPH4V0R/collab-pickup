@@ -42,7 +42,7 @@ MockPay (port 4000), PostgreSQL (port 5434).
 - `POST /items/{id}/batches` (staff only): schedule a release batch
 - `POST /items` (staff only): add a single item or a combo to the menu. A combo is made of existing single items and uses their stock and per-order limits; a new limited item shows as sold out until it gets a batch. Id taken → `409 ITEM_ID_TAKEN`; a broken menu rule → `422 INVALID_ITEM` with `details.reason`
 - `POST /items/{id}/bonus-gifts` (staff only): add bonus gifts to a combo, in one atomic `UPDATE ... SET remaining = remaining + n` so a concurrent order is never lost
-- `GET /staff/orders-needing-attention` (staff only): orders whose refund failed after every retry, for a person to refund by hand
+- `GET /staff/orders-needing-attention` (staff only): orders whose refund failed after every retry, or whose payment could not be confirmed either way, for a person to check and refund by hand
 - `POST /auth/login`: username + password → JWT (15 minutes)
 - `POST /auth/register`: sign up as a **customer** (never staff) and get a token at once; a taken username → `409 USERNAME_TAKEN`
 - `GET /healthz` (liveness), `GET /readyz` (readiness: can reach the database)
@@ -180,7 +180,7 @@ and error codes are demonstrated with `/docs`, the scripts and the tests.
   cancelling one. Every order is sent with a fresh `Idempotency-Key`.
 - **Staff site.** `/staff/login` has no sign-up (staff accounts come from
   `seed.py`) and refuses customer accounts. `/staff` shows the orders needing
-  attention (refunds that failed for good), the inventory, and forms to add a
+  attention (refunds that failed, payments not confirmed), the inventory, and forms to add a
   release batch, add bonus gifts, and create a new item or a new combo.
 
 Each browser tab keeps its own login (the token is in `sessionStorage`), so
@@ -223,10 +223,11 @@ prints each status the order goes through and the stock before and after:
 | 3 | `timeout` (charge made, answer after 10 s) | the worker gives up waiting after 2 s, asks `GET /charges/{key}`, finds the charge: `PAID`, charged once |
 | 4 | `down` | tries fail and back off 1 s, 2 s, ...; the payment window closes (the script moves `payment_due_by` to now): `EXPIRED`, stock back; MockPay recovers, but no charge is sent for an expired order (MockPay has none from an earlier try): it stays `EXPIRED` |
 | 5 | `timeout_all` (charge made, no answer even to a lookup) | the worker cannot tell whether it charged; the payment window closes: `EXPIRED`, stock back; MockPay answers again, the worker looks the charge up (no new charge) and refunds it: `REFUNDED`, stock not given back twice |
-| 6 | `ok` | paid, then cancelled: `CANCELLED`, stock back, then `REFUNDED` |
-| 7 | `refund_fail` | paid, then cancelled; the refund fails 5 times and the order appears in `GET /staff/orders-needing-attention` |
+| 6 | `timeout_all` | the charge is made but none of the 5 tries gets an answer: `FAILED`, stock back (nobody waits for an unknown payment); the worker keeps looking the charge up, MockPay answers again: found and refunded, `REFUNDED` |
+| 7 | `ok` | paid, then cancelled: `CANCELLED`, stock back, then `REFUNDED` |
+| 8 | `refund_fail` | paid, then cancelled; the refund fails 5 times and the order appears in `GET /staff/orders-needing-attention` |
 
-It takes about 50 seconds and leaves MockPay in mode `ok`. A sample run is in
+It takes about 90 seconds and leaves MockPay in mode `ok`. A sample run is in
 `payment_demo_output.txt` (run against test ports 8001 and 4001). Watch the worker
 and MockPay windows meanwhile: their log lines carry the same correlation id
 as the API request that placed or cancelled the order. Set `API_URL` or
@@ -264,7 +265,7 @@ python -m pytest -q
 | `tests/test_service.py` | the same use cases on the real database, plus 8 concurrent sign-ups with one username, a new item selling after its first batch, and 20 orders racing 10 gift top-ups (the counts must balance) | PostgreSQL running |
 | `tests/test_api.py` | the HTTP layer with FastAPI's TestClient: 401, 403, 400, the error shape, registration (201, 409, role ignored), new menu items (403, 201, 409, 422, 400) | PostgreSQL for the registration tests only |
 | `tests/test_contract.py` | the committed `openapi.json` equals the contract the code generates | nothing |
-| `tests/test_worker.py` | every branch of the payment worker with a fake provider and a test clock: paid, declined, timeout then asked, retries and backoff then give up, expiry, no charge for an expired or cancelled order, an earlier charge found after expiry and refunded, cancel during a charge refunded, refund failing → needs attention, a crashed worker's entry sent after its lease | nothing |
+| `tests/test_worker.py` | every branch of the payment worker with a fake provider and a test clock: paid, declined, timeout then asked, retries and backoff then give up, expiry, no charge for an expired or cancelled order, an earlier charge found after expiry and refunded, a charge never confirmed in 5 tries found later and refunded (or sent to staff), a decline never looked up, cancel during a charge refunded, refund failing → needs attention, a crashed worker's entry sent after its lease | nothing |
 | `tests/test_worker_postgres.py` | the worker's SQL: two workers never claim the same entry (`SKIP LOCKED`), results commit with the order and the stock, expiry and a failed refund | PostgreSQL running |
 | `tests/test_mockpay.py` | MockPay: one charge per idempotency key, lookup by key, each failure mode | nothing |
 
@@ -351,8 +352,14 @@ constraints are a last line of defence in the database.
   refunds at most once: delivery is at-least-once, the effect happens once.
 - **Timeouts and retries.** Every call waits at most 2 s. On a timeout the
   worker asks `GET /charges/{key}` before deciding. If MockPay is unavailable
-  the entry is tried again after 1, 2, 4, 8 s; after the 5th failed try a
-  charge fails (stock back) and a refund is given up.
+  the entry is tried again after 1, 2, 4, 8 s.
+- **Giving up.** Only a decline (402) is certain: no money moved, the order
+  fails, the entry is closed. After 5 tries with no answer (timeouts, MockPay
+  unreachable) we do not know whether the customer was charged
+  (`OutboxEntry.give_up_charging`): the order still fails and its stock goes
+  back, so nobody waits, but the entry stays open, counted from zero, and is
+  from then on only looked up (below). If 5 lookups get no answer either,
+  the order goes to staff.
 - **No charge for an order that has ended.** Before charging, the worker
   checks `Order.may_be_charged` (only `PENDING_PAYMENT`). For an order that
   expired or was cancelled it sends no new charge; it only asks
@@ -363,8 +370,9 @@ constraints are a last line of defence in the database.
   units and gifts back (`domain.give_back`). A charge that went through for an
   order that was cancelled or expired in the meantime (found by the lookup
   above, or cancelled while the charge was in flight) is refunded
-  automatically. A refund that keeps failing flags the order
-  (`needs_attention`) for staff to pay back by hand.
+  automatically. A refund that keeps failing, or a payment we could not
+  confirm either way, flags the order (`needs_attention`): it appears on the
+  staff list, and a person checks with the provider (the "human step").
 - **Order states** (in `domain.py`, an illegal change raises
   `InvalidTransition`): `PENDING_PAYMENT` → `PAID` / `FAILED` / `EXPIRED` /
   `CANCELLED`; `PAID` → `CANCELLED`; cancelled, expired or failed orders that

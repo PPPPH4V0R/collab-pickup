@@ -3,9 +3,10 @@
 -- keeps working. Order statuses are TEXT, so the new ones (PAID, FAILED,
 -- EXPIRED, REFUNDED) need no schema change.
 
--- Each outbox entry is retried until it is DONE or has FAILED for good.
+-- Each outbox entry is retried until it is DONE, SKIPPED (a charge not sent
+-- because the order had ended) or has FAILED for good.
 ALTER TABLE outbox
-    ADD COLUMN status          TEXT NOT NULL DEFAULT 'PENDING',   -- PENDING | DONE | FAILED
+    ADD COLUMN status          TEXT NOT NULL DEFAULT 'PENDING',   -- PENDING | DONE | FAILED | SKIPPED
     ADD COLUMN attempts        INTEGER NOT NULL DEFAULT 0,        -- failed tries so far
     ADD COLUMN next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     ADD COLUMN last_error      TEXT,

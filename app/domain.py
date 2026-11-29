@@ -69,7 +69,7 @@ class ItemNotFound(DomainError):
 
 class OrderNotCancellable(DomainError):
     code = "ORDER_NOT_CANCELLABLE"
-    message = "Only an order that is still waiting for payment can be cancelled."
+    message = "Only an order that is awaiting payment or paid can be cancelled."
 
 
 class BatchNotAllowed(DomainError):
@@ -227,9 +227,11 @@ class Order:
         self.status = REFUNDED
 
     def flag_for_attention(self):
-        """The automatic refund failed for good: a person must pay the
-        customer back (the order stays as it is, flagged)."""
-        if not self.owes_refund:
+        """Automatic handling has run out for an order that will not go
+        ahead: its refund keeps failing, or we never found out whether it
+        was charged. A person checks with the provider and pays the
+        customer back if needed (the order stays as it is, flagged)."""
+        if self.status not in ENDED_UNPAID:
             raise InvalidTransition(orderId=self.id, status=self.status)
         self.needs_attention = True
 
@@ -247,6 +249,20 @@ class OutboxEntry:
         self.attempts = attempts                     # failed tries so far
         self.next_attempt_at = next_attempt_at       # None = as soon as possible
         self.last_error = last_error
+
+    def give_up_charging(self, declined):
+        """The worker stops trying to charge. Returns True when the entry
+        must stay open to look the charge up later.
+        Declined: the provider said no, so no money moved; the entry is done
+        (FAILED). Otherwise (timeouts, provider unreachable) we do not know
+        whether an earlier try charged the customer: the entry stays PENDING
+        with its tries counted from zero. The order has ended by then, so
+        from now on it is only looked up, never charged again."""
+        if declined:
+            self.status = OUTBOX_FAILED
+            return False
+        self.attempts = 0
+        return True
 
     @property
     def idempotency_key(self):

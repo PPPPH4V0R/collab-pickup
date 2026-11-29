@@ -694,7 +694,7 @@
           "staff"
         ],
         "summary": "Orders Needing Attention",
-        "description": "Orders whose refund failed after every retry, oldest first.",
+        "description": "Orders that automatic handling could not settle, oldest first: a refund\nthat failed after every retry, or a payment whose outcome is unknown.",
         "operationId": "orders_needing_attention_staff_orders_needing_attention_get",
         "responses": {
           "200": {
@@ -940,9 +940,16 @@
             "title": "Currency"
           },
           "chargeId": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Chargeid",
-            "description": "The payment provider's id of the charge to refund."
+            "description": "The payment provider's id of the charge to refund; null if we never learned of a charge."
           },
           "createdAt": {
             "type": "string",
@@ -960,7 +967,7 @@
           "createdAt"
         ],
         "title": "AttentionOrder",
-        "description": "An order whose automatic refund failed for good: staff refund it by hand."
+        "description": "An order that will not go ahead and that automatic handling could not\nsettle: its refund failed for good (chargeId set), or we never found out\nwhether it was charged (chargeId null). Staff check with the payment\nprovider and refund by hand."
       },
       "BatchRequest": {
         "properties": {

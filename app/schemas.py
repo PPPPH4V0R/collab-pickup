@@ -154,13 +154,17 @@ class BonusGiftsRequest(BaseModel):
 
 
 class AttentionOrder(BaseModel):
-    """An order whose automatic refund failed for good: staff refund it by hand."""
+    """An order that will not go ahead and that automatic handling could not
+    settle: its refund failed for good (chargeId set), or we never found out
+    whether it was charged (chargeId null). Staff check with the payment
+    provider and refund by hand."""
     orderId: str
     customer: str = Field(description="The customer's username.")
     status: str
     total: str
     currency: str
-    chargeId: str = Field(description="The payment provider's id of the charge to refund.")
+    chargeId: str | None = Field(description="The payment provider's id of the charge to "
+                                             "refund; null if we never learned of a charge.")
     createdAt: str
 
 
