@@ -1,4 +1,5 @@
 # Tests for MockPay, the stand-in payment provider (mockpay/app.py).
+# Failures are forced per request with X-Demo-* headers.
 # Run from the project root: python -m pytest -q tests/test_mockpay.py
 import pytest
 from fastapi.testclient import TestClient
@@ -12,15 +13,15 @@ CHARGE = {"amount": "19.00", "currency": "CAD"}
 def fresh_provider():
     mockpay.CHARGES.clear()
     mockpay.REFUNDS.clear()
-    mockpay.state["mode"] = "ok"
 
 
-def charge(key):
-    return client.post("/charges", json=CHARGE, headers={"Idempotency-Key": key})
+def charge(key, **demo):
+    return client.post("/charges", json=CHARGE, headers={"Idempotency-Key": key, **demo})
 
 
-def set_mode(mode):
-    assert client.post("/admin/mode", json={"mode": mode}).status_code == 200
+def refund(key, charge_id, **demo):
+    return client.post("/refunds", json={"chargeId": charge_id},
+                       headers={"Idempotency-Key": key, **demo})
 
 
 def test_same_key_gives_the_same_charge():
@@ -30,31 +31,46 @@ def test_same_key_gives_the_same_charge():
     assert len(mockpay.CHARGES) == 1
 
 
+def test_a_charge_needs_an_idempotency_key():
+    assert client.post("/charges", json=CHARGE).status_code == 422
+
+
 def test_a_charge_can_be_looked_up_by_its_key():
     made = charge("charge-ord_1").json()
     assert client.get("/charges/charge-ord_1").json() == made
     assert client.get("/charges/charge-ord_2").status_code == 404
 
 
-def test_decline_mode_declines_and_records_nothing():
-    set_mode("decline")
-    assert charge("charge-ord_1").status_code == 402
+def test_decline_header_declines_and_records_nothing():
+    assert charge("charge-ord_1", **{"X-Demo-Fail": "decline"}).status_code == 402
     assert mockpay.CHARGES == {}
 
 
-def test_down_mode_answers_503_to_everything():
-    set_mode("down")
-    assert charge("charge-ord_1").status_code == 503
-    assert client.get("/charges/charge-ord_1").status_code == 503
+def test_unavailable_header_answers_503_and_records_nothing():
+    down = {"X-Demo-Fail": "unavailable"}
+    assert charge("charge-ord_1", **down).status_code == 503
+    assert client.get("/charges/charge-ord_1", headers=down).status_code == 503
+    assert mockpay.CHARGES == {}
 
 
-def test_refund_fail_mode_fails_refunds_only():
-    set_mode("refund_fail")
+def test_refund_header_fails_the_refund_only():
     made = charge("charge-ord_1").json()
-    refund = client.post("/refunds", json={"chargeId": made["id"]},
-                         headers={"Idempotency-Key": "refund-ord_1"})
-    assert refund.status_code == 503
+    assert refund("refund-ord_1", made["id"], **{"X-Demo-Fail": "refund"}).status_code == 503
+    assert refund("refund-ord_1", made["id"]).status_code == 201
+    assert refund("refund-ord_1", made["id"]).status_code == 200      # same key, same refund
+    assert len(mockpay.REFUNDS) == 1
 
 
-def test_unknown_mode_is_refused():
-    assert client.post("/admin/mode", json={"mode": "chaos"}).status_code == 400
+def test_timeout_header_still_makes_the_charge(monkeypatch):
+    naps = []
+    monkeypatch.setattr(mockpay.time, "sleep", naps.append)          # do not really wait
+    assert charge("charge-ord_1", **{"X-Demo-Fail": "timeout"}).status_code == 201
+    assert naps == [10]                             # the answer would come after 10 s
+    assert "charge-ord_1" in mockpay.CHARGES        # but the money was taken
+
+
+def test_slow_header_delays_lookups_too(monkeypatch):
+    naps = []
+    monkeypatch.setattr(mockpay.time, "sleep", naps.append)
+    client.get("/charges/charge-ord_1", headers={"X-Demo-Slow": "3"})
+    assert naps == [3.0]

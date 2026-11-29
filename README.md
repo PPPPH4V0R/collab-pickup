@@ -78,7 +78,8 @@ app/
   worker.py      the payment worker (its own process): outbox, retries, compensation, expiry
   payment.py     HTTP client for the payment provider: timeout, declined / unavailable
   logs.py        JSON log lines with the correlation id (a ContextVar)
-mockpay/app.py   MockPay, the stand-in payment provider (its own process, data in memory)
+mockpay/app.py   MockPay, the stand-in payment provider (its own process, data in memory;
+                 failures forced per request with X-Demo-* headers)
 migrations/      001_core.sql, 002_waitlist_outbox.sql, 003_payments.sql
 migrate.py       applies the migrations in order, once each
 seed.py          resets the database to the demo data
@@ -204,34 +205,40 @@ falls behind the code.
 
 All of them reset the database to the demo data first.
 
-### Payments: every branch, against the running processes
+### Payments: every branch
 
-With all three processes running (`start.bat`):
+With the API and MockPay running (`start.bat`), **close the "Payment worker"
+window first**: the demo runs its own worker inside the script (as the
+course's demo does), and a second worker would take the orders before it.
 
 ```powershell
 python scripts/payment_demo.py
 ```
 
-It places one Hero Set order per branch, switches MockPay's failure mode
-(`POST /admin/mode`, on MockPay only; the API has no demo switches), and
-prints each status the order goes through and the stock before and after:
+It places one Hero Set order per branch and prints each status the order
+goes through and the stock before and after. Failures are forced the way the
+course's payment provider does it: the script's payment client adds
+`X-Demo-Fail` / `X-Demo-Slow` headers to its calls (a subclass of
+`PaymentClient` that overrides `extra_headers`). MockPay has no global
+switch, and the real worker and API never send these headers.
 
-| # | MockPay | What happens |
+| # | Demo headers | What happens |
 |---|---|---|
-| 1 | `ok` | `PAID`; the order keeps its burger and gift |
-| 2 | `decline` | `FAILED`; burger and gift go back |
-| 3 | `timeout` (charge made, answer after 10 s) | the worker gives up waiting after 2 s, asks `GET /charges/{key}`, finds the charge: `PAID`, charged once |
-| 4 | `down` | tries fail and back off about 1 s, 2 s, ... (with jitter); the payment window closes (the script moves `payment_due_by` to now): `EXPIRED`, stock back; MockPay recovers, but no charge is sent for an expired order (MockPay has none from an earlier try): it stays `EXPIRED` |
-| 5 | `timeout_all` (charge made, no answer even to a lookup) | the worker cannot tell whether it charged; the payment window closes: `EXPIRED`, stock back; MockPay answers again, the worker looks the charge up (no new charge) and refunds it: `REFUNDED`, stock not given back twice |
-| 6 | `timeout_all` | the charge is made but none of the 5 tries gets an answer: `FAILED`, stock back (nobody waits for an unknown payment); the worker keeps looking the charge up, MockPay answers again: found and refunded, `REFUNDED` |
-| 7 | `ok` | paid, then cancelled: `CANCELLED`, stock back, then `REFUNDED` |
-| 8 | `refund_fail` | paid, then cancelled; the refund fails 5 times and the order appears in `GET /staff/orders-needing-attention` |
+| 1 | none | `PAID`; the order keeps its burger and gift |
+| 2 | charges: `X-Demo-Fail: decline` | `FAILED`; burger and gift go back |
+| 3 | charges: `X-Demo-Fail: timeout` (charge made, answer after 10 s) | the worker gives up waiting after 2 s, asks `GET /charges/{key}`, finds the charge: `PAID`, charged once |
+| 4 | every call: `X-Demo-Fail: unavailable` (503) | tries fail and back off about 1 s, 2 s, ... (with jitter); the payment window closes (the script moves `payment_due_by` to now): `EXPIRED`, stock back; MockPay recovers (no more headers), but no charge is sent for an expired order (MockPay has none from an earlier try): it stays `EXPIRED` |
+| 5 | charges: `timeout`; every call: `X-Demo-Slow: 3` (charge made, no answer even to a lookup) | the worker cannot tell whether it charged; the payment window closes: `EXPIRED`, stock back; MockPay answers again, the worker looks the charge up (no new charge) and refunds it: `REFUNDED`, stock not given back twice |
+| 6 | as 5 | the charge is made but none of the 5 tries gets an answer: `FAILED`, stock back (nobody waits for an unknown payment); the worker keeps looking the charge up, MockPay answers again: found and refunded, `REFUNDED` |
+| 7 | none | paid, then cancelled: `CANCELLED`, stock back, then `REFUNDED` |
+| 8 | refunds: `X-Demo-Fail: refund` (503) | paid, then cancelled; the refund fails 5 times and the order appears in `GET /staff/orders-needing-attention` |
 
-It takes about 90 seconds and leaves MockPay in mode `ok`. A sample run is in
-`payment_demo_output.txt` (run against test ports 8001 and 4001). Watch the worker
-and MockPay windows meanwhile: their log lines carry the same correlation id
-as the API request that placed or cancelled the order. Set `API_URL` or
-`PAYMENT_URL` to run it against other ports.
+It takes about 70 seconds. A sample run is in `payment_demo_output.txt` (run
+against test ports 8001 and 4001). The script turns the worker's log lines
+off to keep its report readable; the MockPay window still logs every call
+with the correlation id. Set `API_URL` or `PAYMENT_URL` to run it against
+other ports. Afterwards, open the "Payment worker" window again (or rerun
+`start.bat`) so orders placed on the website get paid.
 
 ### Concurrency and security
 
@@ -267,7 +274,7 @@ python -m pytest -q
 | `tests/test_contract.py` | the committed `openapi.json` equals the contract the code generates | nothing |
 | `tests/test_worker.py` | every branch of the payment worker with a fake provider and a test clock: paid, declined, timeout then asked, retries and backoff then give up, backoff jitter within ×0.5–×1.5 and fixed when the random numbers are injected, expiry, no charge for an expired or cancelled order, an earlier charge found after expiry and refunded, a charge never confirmed in 5 tries found later and refunded (or sent to staff), a decline never looked up, cancel during a charge refunded, refund failing → needs attention, a crashed worker's entry sent after its lease | nothing |
 | `tests/test_worker_postgres.py` | the worker's SQL: two workers never claim the same entry (`SKIP LOCKED`), results commit with the order and the stock, expiry and a failed refund | PostgreSQL running |
-| `tests/test_mockpay.py` | MockPay: one charge per idempotency key, lookup by key, each failure mode | nothing |
+| `tests/test_mockpay.py` | MockPay: one charge per idempotency key, lookup by key, each `X-Demo-*` header (decline, timeout still charges, unavailable, refund, slow lookups) | nothing |
 
 `test_service.py` and `test_worker_postgres.py` reset the database to the demo
 data before each test, so they erase any orders you placed by hand; stop the

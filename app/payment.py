@@ -25,7 +25,7 @@ class PaymentClient:
 
     def charge(self, key, amount, currency, request_id):
         """Charge once per key. Returns the provider's charge id."""
-        response = self._send("POST", "/charges", request_id, key,
+        response = self._send("charge", "POST", "/charges", request_id, key,
                               {"amount": amount, "currency": currency})
         if response.status_code == 402:
             raise PaymentDeclined(response.text)
@@ -34,19 +34,24 @@ class PaymentClient:
     def find_charge(self, key, request_id):
         """After a timeout: did the charge with this key go through?
         Returns its id, or None if the provider never made it."""
-        response = self._send("GET", f"/charges/{key}", request_id)
+        response = self._send("find_charge", "GET", f"/charges/{key}", request_id)
         if response.status_code == 404:
             return None
         return self._ok(response)["id"]
 
     def refund(self, key, charge_id, amount, currency, request_id):
         """Refund once per key. Returns the provider's refund id."""
-        response = self._send("POST", "/refunds", request_id, key,
+        response = self._send("refund", "POST", "/refunds", request_id, key,
                               {"chargeId": charge_id, "amount": amount, "currency": currency})
         return self._ok(response)["id"]
 
-    def _send(self, method, path, request_id, key=None, body=None):
-        headers = {}
+    def extra_headers(self, call):
+        """More headers for this call ("charge", "find_charge" or "refund").
+        None in real use; the payment demo overrides it to force failures."""
+        return {}
+
+    def _send(self, call, method, path, request_id, key=None, body=None):
+        headers = dict(self.extra_headers(call))
         if request_id:
             headers["X-Request-ID"] = request_id      # lets the provider's logs join ours
         if key:

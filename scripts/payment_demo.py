@@ -1,6 +1,5 @@
 # Payment demo: one Hero Set order through each branch of the payment flow,
-# against the real processes (API, payment worker, MockPay), printing what
-# happens to the order and to the stock.
+# printing what happens to the order and to the stock.
 #
 #   1. charge succeeds                    -> PAID
 #   2. card declined                      -> FAILED, burger and gift back
@@ -14,8 +13,12 @@
 #   7. paid order cancelled               -> CANCELLED, stock back -> REFUNDED
 #   8. refund keeps failing               -> on the staff list of orders needing attention
 #
-# Failures are switched on MockPay itself (POST /admin/mode), never in our API.
-# Needs the three processes running (start.bat). It resets the demo data first.
+# Like the course's demo, the payment worker runs INSIDE this script, with a
+# payment client that adds X-Demo-* headers to its calls so MockPay fails on
+# purpose (see mockpay/app.py). The worker and the API have no demo code.
+# Needs the API and MockPay running (start.bat), but NOT the "Payment worker"
+# window: close it first, or it takes the orders before this script's worker.
+# It resets the demo data first.
 # Run from the project root: python scripts/payment_demo.py
 # (API_URL and PAYMENT_URL can point it at other ports.)
 import os
@@ -27,24 +30,47 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # import app/ and seed.py
 
 import httpx
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
+from app import logs
 from app.config import settings
+from app.payment import PaymentClient
+from app.postgres_repository import PostgresRepository, make_engine
+from app.worker import Worker
 import seed
 
 API = os.environ.get("API_URL", "http://127.0.0.1:8000")
 PAY = settings.payment_url
-engine = create_engine(settings.database_url)
+engine = make_engine(settings.database_url)
 HERO_SET = {"lines": [{"itemId": "combo-hero-set", "qty": 1}]}
+
+# The demo headers MockPay understands.
+DECLINE = {"X-Demo-Fail": "decline"}
+TIMEOUT = {"X-Demo-Fail": "timeout"}          # charge made, answer after 10 s
+UNAVAILABLE = {"X-Demo-Fail": "unavailable"}  # 503, as if MockPay were down
+REFUND_FAILS = {"X-Demo-Fail": "refund"}
+SLOW = {"X-Demo-Slow": "3"}                   # answer after 3 s: past the worker's 2 s
+NO_ANSWER = {**TIMEOUT, **SLOW}               # charge made, but no call ever answers in time
+
+
+class DemoPaymentClient(PaymentClient):
+    """The real client, plus the X-Demo-* headers the current branch asks for.
+    demo: {call: headers}, call being "charge", "find_charge" or "refund"."""
+    def __init__(self, base_url):
+        super().__init__(base_url)
+        self.demo = {}
+
+    def extra_headers(self, call):
+        return self.demo.get(call, {})
+
+
+payment = DemoPaymentClient(PAY)
+worker = Worker(PostgresRepository(engine), payment)
 
 
 def login(username):
     token = httpx.post(f"{API}/auth/login", json={"username": username,
                                                   "password": seed.DEMO_PASSWORD})
     return {"Authorization": f"Bearer {token.json()['accessToken']}"}
-
-
-def set_mode(mode):
-    httpx.post(f"{PAY}/admin/mode", json={"mode": mode}).raise_for_status()
 
 
 def stock():
@@ -76,15 +102,17 @@ def show(label, value):
     print(f"  {label:<13}: {value}")
 
 
-def wait_until(check, what, timeout=40):
-    """Poll until check() returns something true; give up after timeout."""
+def wait_until(check, what, timeout=60):
+    """Run the worker round after round until check() returns something true."""
     start = time.time()
     while time.time() - start < timeout:
+        worker.run_once()
         result = check()
         if result:
             return result
-        time.sleep(0.3)
-    print(f"  !! still waiting for {what} after {timeout} s -- is the payment worker running?")
+        time.sleep(0.2)
+    print(f"  !! still waiting for {what} after {timeout} s -- "
+          f"is the 'Payment worker' window still open? Close it and run again.")
     sys.exit(1)
 
 
@@ -101,30 +129,32 @@ def wait_for_status(order_id, wanted):
     wait_until(reached, wanted)
 
 
-def branch(title, mode):
-    print(f"\n=== {title} (MockPay mode: {mode}) ===")
-    set_mode(mode)
+def branch(title, demo, said):
+    """Start a branch: tell the payment client which headers to send."""
+    print(f"\n=== {title} ({said}) ===")
+    payment.demo = demo
     show("stock before", stock())
 
 
 # ---------- the eight branches ----------
 
 def charge_succeeds():
-    branch("1. Charge succeeds", "ok")
+    branch("1. Charge succeeds", {}, "no demo headers")
     order_id = place()
     wait_for_status(order_id, "PAID")
     show("stock after", stock() + "  (the order keeps its burger and gift)")
 
 
 def card_declined():
-    branch("2. Card declined", "decline")
+    branch("2. Card declined", {"charge": DECLINE}, "charges: X-Demo-Fail: decline")
     order_id = place()
     wait_for_status(order_id, "FAILED")
     show("stock after", stock() + "  (given back)")
 
 
 def answer_too_late():
-    branch("3. MockPay answers after the worker's 2 s timeout", "timeout")
+    branch("3. MockPay answers after the worker's 2 s timeout", {"charge": TIMEOUT},
+           "charges: X-Demo-Fail: timeout")
     order_id = place()
     wait_for_status(order_id, "PAID")
     key = f"charge-{order_id}"
@@ -161,24 +191,26 @@ def close_payment_window(order_id):
 
 
 def provider_down():
-    branch("4. MockPay is down until the payment window closes", "down")
+    branch("4. MockPay is down until the payment window closes",
+           {"charge": UNAVAILABLE, "find_charge": UNAVAILABLE}, "every call: X-Demo-Fail: unavailable")
     order_id = place()
     watch_tries(order_id, 2)
     close_payment_window(order_id)
-    print("  -- MockPay comes back --")
-    set_mode("ok")
+    print("  -- MockPay comes back (no more demo headers) --")
+    payment.demo = {}
     wait_until(lambda: outbox(order_id, "CHARGE")["status"] == "SKIPPED", "the charge to be dropped")
     show("charge", "not sent: the order had expired, and MockPay has no charge from an earlier try")
     show("order", f"{status(order_id)} -- never charged, nothing to refund")
 
 
 def charged_but_never_told():
-    branch("5. The charge is made, but no answer comes, not even to a lookup", "timeout_all")
+    branch("5. The charge is made, but no answer comes, not even to a lookup",
+           {"charge": NO_ANSWER, "find_charge": SLOW}, "charges: timeout; every call: X-Demo-Slow: 3")
     order_id = place()
     watch_tries(order_id, 1)
     close_payment_window(order_id)
-    print("  -- MockPay answers again --")
-    set_mode("ok")
+    print("  -- MockPay answers again (no more demo headers) --")
+    payment.demo = {}
     wait_for_status(order_id, "REFUNDED")
     charge = httpx.get(f"{PAY}/charges/charge-{order_id}").json()
     show("MockPay", f"charge {charge['id']} was made by try 1; the worker only looked it up,")
@@ -187,20 +219,21 @@ def charged_but_never_told():
 
 
 def never_confirmed():
-    branch("6. The charge is made, but no answer comes for all 5 tries", "timeout_all")
+    branch("6. The charge is made, but no answer comes for all 5 tries",
+           {"charge": NO_ANSWER, "find_charge": SLOW}, "charges: timeout; every call: X-Demo-Slow: 3")
     order_id = place()
     watch_tries(order_id, 4)
     wait_for_status(order_id, "FAILED")
     show("stock after", stock() + "  (given back: nobody waits for an unknown payment)")
     print("  -- MockPay answers again; the worker is still checking for the money --")
-    set_mode("ok")
+    payment.demo = {}
     wait_for_status(order_id, "REFUNDED")
     charge = httpx.get(f"{PAY}/charges/charge-{order_id}").json()
     show("MockPay", f"charge {charge['id']} from try 1 was found and refunded")
 
 
 def cancel_after_paying():
-    branch("7. Customer cancels a paid order", "ok")
+    branch("7. Customer cancels a paid order", {}, "no demo headers")
     order_id = place()
     wait_for_status(order_id, "PAID")
     cancelled = httpx.post(f"{API}/orders/{order_id}/cancel", headers=ALICE).json()
@@ -210,27 +243,26 @@ def cancel_after_paying():
 
 
 def refund_keeps_failing():
-    branch("8. Refund keeps failing", "ok")
+    branch("8. Refund keeps failing", {"refund": REFUND_FAILS}, "refunds: X-Demo-Fail: refund")
     order_id = place()
     wait_for_status(order_id, "PAID")
-    set_mode("refund_fail")
-    show("MockPay mode", "refund_fail")
     httpx.post(f"{API}/orders/{order_id}/cancel", headers=ALICE)
     show("cancel", status(order_id))
     staff = login("staff")
     def on_staff_list():
         entry = outbox(order_id, "REFUND")
-        if entry["status"] == "FAILED":
+        if entry and entry["status"] == "FAILED":
             listed = httpx.get(f"{API}/staff/orders-needing-attention", headers=staff).json()
             return [o for o in listed["orders"] if o["orderId"] == order_id]
     [flagged] = wait_until(on_staff_list, "the refund to give up")
     show("refund", f"{outbox(order_id, 'REFUND')['last_error']}")
     show("staff list", f"{flagged['customer']}, {flagged['currency']} {flagged['total']}, "
                        f"charge {flagged['chargeId']} -- a person refunds it by hand")
-    set_mode("ok")
 
 
 if __name__ == "__main__":
+    print("The payment worker runs inside this script: close the 'Payment worker' window first.")
+    logs.enabled = False          # the worker's JSON log lines would hide the report
     seed.reset(engine)
     ALICE = login("alice")
     print(f"Demo data reset. API {API}, MockPay {PAY}")
@@ -242,4 +274,3 @@ if __name__ == "__main__":
     never_confirmed()
     cancel_after_paying()
     refund_keeps_failing()
-    print("\nMockPay is back in mode ok.")
