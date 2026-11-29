@@ -17,14 +17,14 @@ Demo data reset. API http://127.0.0.1:8001, MockPay http://127.0.0.1:4001
   stock before : 9 burgers on sale, 2 gifts left
   placed       : PENDING_PAYMENT, CAD 19.00 -- 8 burgers on sale, 1 gift left
   +2.1 s       : PAID
-  MockPay      : one charge for key charge-ord_5f73f4872375309d: ch_7c04452ff1
-  our order    : charge_id ch_7c04452ff1 -- the worker asked instead of charging again
+  MockPay      : one charge for key charge-ord_5b919c2abcc56ba3: ch_dd6676943f
+  our order    : charge_id ch_dd6676943f -- the worker asked instead of charging again
 
 === 4. MockPay is down until the payment window closes (every call: X-Demo-Fail: unavailable) ===
   stock before : 8 burgers on sale, 1 gift left
   placed       : PENDING_PAYMENT, CAD 19.00 -- 7 burgers on sale, 0 gifts left
-  try 1        : failed (provider answered 503), next try in 1.4 s
-  try 2        : failed (provider answered 503), next try in 2.4 s
+  try 1        : failed (provider answered 503), next try in 0.8 s
+  try 2        : failed (provider answered 503), next try in 1.9 s
   time passes  : the payment window closes
   +0.0 s       : EXPIRED
   stock after  : 8 burgers on sale, 1 gift left  (given back)
@@ -35,28 +35,28 @@ Demo data reset. API http://127.0.0.1:8001, MockPay http://127.0.0.1:4001
 === 5. The charge is made, but no answer comes, not even to a lookup (charges: timeout; every call: X-Demo-Slow: 3) ===
   stock before : 8 burgers on sale, 1 gift left
   placed       : PENDING_PAYMENT, CAD 19.00 -- 7 burgers on sale, 0 gifts left
-  try 1        : failed (no answer within 2.0 s), next try in 1.3 s
+  try 1        : failed (no answer within 2.0 s), next try in 0.8 s
   time passes  : the payment window closes
-  +0.0 s       : EXPIRED
+  +0.1 s       : EXPIRED
   stock after  : 8 burgers on sale, 1 gift left  (given back)
   -- MockPay answers again (no more demo headers) --
-  +1.6 s       : REFUNDED
-  MockPay      : charge ch_8fd32c29d7 was made by try 1; the worker only looked it up,
+  +1.3 s       : REFUNDED
+  MockPay      : charge ch_68f3a82ad1 was made by try 1; the worker only looked it up,
                : sent no new charge, and refunded it because the order had expired
   stock after  : 8 burgers on sale, 1 gift left  (unchanged: given back only once)
 
 === 6. The charge is made, but no answer comes for all 5 tries (charges: timeout; every call: X-Demo-Slow: 3) ===
   stock before : 8 burgers on sale, 1 gift left
   placed       : PENDING_PAYMENT, CAD 19.00 -- 7 burgers on sale, 0 gifts left
-  try 1        : failed (no answer within 2.0 s), next try in 0.7 s
-  try 2        : failed (no answer within 2.0 s), next try in 1.7 s
-  try 3        : failed (no answer within 2.0 s), next try in 2.1 s
-  try 4        : failed (no answer within 2.0 s), next try in 11.4 s
-  +15.5 s      : FAILED
+  try 1        : failed (no answer within 2.0 s), next try in 1.0 s
+  try 2        : failed (no answer within 2.0 s), next try in 1.4 s
+  try 3        : failed (no answer within 2.0 s), next try in 2.9 s
+  try 4        : failed (no answer within 2.0 s), next try in 10.4 s
+  +14.7 s      : FAILED
   stock after  : 8 burgers on sale, 1 gift left  (given back: nobody waits for an unknown payment)
   -- MockPay answers again; the worker is still checking for the money --
-  +1.6 s       : REFUNDED
-  MockPay      : charge ch_8c5bbccdec from try 1 was found and refunded
+  +1.5 s       : REFUNDED
+  MockPay      : charge ch_fecad084e7 from try 1 was found and refunded
 
 === 7. Customer cancels a paid order (no demo headers) ===
   stock before : 8 burgers on sale, 1 gift left
@@ -64,7 +64,7 @@ Demo data reset. API http://127.0.0.1:8001, MockPay http://127.0.0.1:4001
   +0.1 s       : PAID
   cancel       : CANCELLED
   stock now    : 8 burgers on sale, 1 gift left  (given back)
-  +0.0 s       : REFUNDED
+  +0.1 s       : REFUNDED
 
 === 8. Refund keeps failing (refunds: X-Demo-Fail: refund) ===
   stock before : 8 burgers on sale, 1 gift left
@@ -72,4 +72,4 @@ Demo data reset. API http://127.0.0.1:8001, MockPay http://127.0.0.1:4001
   +0.1 s       : PAID
   cancel       : CANCELLED
   refund       : gave up after 5 tries: provider answered 503
-  staff list   : alice, CAD 19.00, charge ch_ed6944cbd3 -- a person refunds it by hand
+  staff list   : alice, CAD 19.00, charge ch_4dc7d4c221 -- a person refunds it by hand

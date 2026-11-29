@@ -27,7 +27,7 @@ MockPay (port 4000), PostgreSQL (port 5434).
 
 ## Features
 
-- `GET /menu`: items and combos with live availability; whether each combo still has its bonus gift
+- `GET /menu`: items and combos with live availability; whether each combo still has its bonus gift; `nextRelease` (when more goes on sale, for a sold-out combo when it can be sold again); `readyIfOrderedNow`
 - `POST /orders`: place an order; `Idempotency-Key` header required
   - combos are expanded into their items; one stock pool per item
   - per-order limits (e.g. at most 2 Hero Burgers per order, alone or in combos)
@@ -37,8 +37,11 @@ MockPay (port 4000), PostgreSQL (port 5434).
   - same key + same body → the original response again (`Idempotency-Replayed: true`); same key + different body → `422 IDEMPOTENCY_KEY_REUSED`
   - the order is `PENDING_PAYMENT`; in the same transaction a `CHARGE` entry is written to the outbox (no network call while placing the order)
 - Payment in the background (see "Payments"): `PAID`, `FAILED` (declined, or the provider unreachable after 5 tries), `EXPIRED` (unpaid after the 15-minute window); stock and gifts go back for failed and expired orders
+- Every order has `readyBy`: placed + 15 minutes (`domain.PREP_TIME`)
 - `GET /orders`, `GET /orders/{id}`: your own orders only (someone else's order → `404`)
-- `POST /orders/{id}/cancel`: cancel your own order while it awaits payment or is paid; units go back to their batches, gifts to the gift count, and a paid order is refunded (`CANCELLED`, then `REFUNDED`)
+- `POST /orders/{id}/cancel`: cancel your own order while it awaits payment or is paid; units go back to their batches (or to the waitlist, below), gifts to the gift count, and a paid order is refunded (`CANCELLED`, then `REFUNDED`). Once it is being prepared it can no longer be cancelled (`409 ORDER_NOT_CANCELLABLE`)
+- Pickup (staff only): `GET /staff/orders` is the queue of paid orders not picked up yet, with the customer and the bonus gifts to hand over; `POST /staff/orders/{id}/advance` moves an order one step: `PAID` → `PREPARING` → `READY` → `PICKED_UP` (no skipping: `409 ORDER_NOT_ADVANCEABLE`)
+- Waitlist (customers) for a sold-out limited single item: `POST /items/{id}/waitlist`, `GET /waitlist`, `DELETE /waitlist/{id}`, `POST /waitlist/{id}/claim`. A unit that comes back goes straight to the first person waiting and is held for them for 10 minutes; it never shows as on sale (see "Waitlist")
 - `POST /items/{id}/batches` (staff only): schedule a release batch
 - `POST /items` (staff only): add a single item or a combo to the menu. A combo is made of existing single items and uses their stock and per-order limits; a new limited item shows as sold out until it gets a batch. Id taken → `409 ITEM_ID_TAKEN`; a broken menu rule → `422 INVALID_ITEM` with `details.reason`
 - `POST /items/{id}/bonus-gifts` (staff only): add bonus gifts to a combo, in one atomic `UPDATE ... SET remaining = remaining + n` so a concurrent order is never lost
@@ -47,15 +50,18 @@ MockPay (port 4000), PostgreSQL (port 5434).
 - `POST /auth/register`: sign up as a **customer** (never staff) and get a token at once; a taken username → `409 USERNAME_TAKEN`
 - `GET /healthz` (liveness), `GET /readyz` (readiness: can reach the database)
 - Every response carries `X-Request-ID` (the caller's, or a new one); logs are one JSON object per line
-- A web front end: the customer site (`/login`, `/customer`: sign up, menu, cart, orders with their payment status) and the staff site (`/staff/login`, `/staff`: orders needing attention, inventory, batches, bonus gifts, new items and combos)
+- A web front end: the customer site (`/login`, `/customer`: sign up, menu with next-batch countdowns, cart, waitlist, orders with their status; `/checkout`) and the staff site (`/staff/login`, `/staff`: orders needing attention, the pickup queue, inventory, batches, bonus gifts, new items and combos)
 
 ### Contract change during the term
 
-`POST /auth/register`, `POST /items`, `POST /items/{id}/bonus-gifts` and
-`GET /staff/orders-needing-attention` were added after the first version of the
-contract, and orders gained new status values (`PAID`, `FAILED`, `EXPIRED`,
-`REFUNDED`) in the existing `status` string. These are **backward-compatible**
-changes: they only add operations and values, no field was removed or renamed,
+`POST /auth/register`, `POST /items`, `POST /items/{id}/bonus-gifts`,
+`GET /staff/orders-needing-attention`, the pickup operations (`GET /staff/orders`,
+`POST /staff/orders/{id}/advance`) and the waitlist operations were added after
+the first version of the contract; orders gained new status values (`PAID`,
+`FAILED`, `EXPIRED`, `REFUNDED`, `PREPARING`, `READY`, `PICKED_UP`) in the
+existing `status` string and a new field `readyBy`; menu entries gained
+`nextRelease` and the menu `readyIfOrderedNow`. These are **backward-compatible**
+changes: they only add operations, fields and values, no field was removed or renamed,
 so existing clients keep working unchanged. Items cannot be edited or deleted
 through the API on purpose: existing orders refer to them (their lines, prices
 and batches), and changing or removing an item would rewrite order history.
@@ -80,12 +86,14 @@ app/
   logs.py        JSON log lines with the correlation id (a ContextVar)
 mockpay/app.py   MockPay, the stand-in payment provider (its own process, data in memory;
                  failures forced per request with X-Demo-* headers)
-migrations/      001_core.sql, 002_waitlist_outbox.sql, 003_payments.sql
+migrations/      001_core.sql, 002_waitlist_outbox.sql, 003_payments.sql, 004_pickup_waitlist.sql
 migrate.py       applies the migrations in order, once each
 seed.py          resets the database to the demo data
-scripts/         payment_demo.py, race.py, double_submit.py, attacks.py, conformance.py, export_openapi.py
+scripts/         payment_demo.py, waitlist_demo.py, race.py, double_submit.py, attacks.py,
+                 conformance.py, export_openapi.py
 tests/           pytest tests (see "Running the tests")
-static/          customer site (login, customer) and staff site (staff-login, staff): .html + .js each; style.css and api.js shared
+static/          customer site (login, customer, checkout) and staff site (staff-login, staff):
+                 .html + .js each; style.css and api.js shared
 openapi.json     the published contract
 db.ps1           start/stop the private PostgreSQL instance
 start.bat        one-click start; stop.bat stops the database
@@ -172,17 +180,31 @@ and error codes are demonstrated with `/docs`, the scripts and the tests.
 
 - **Customer site.** `/login` has *Log in* and *Sign up*; staff accounts are
   refused there. `/customer` shows the menu (price, stock, sold out, combo
-  contents, whether a combo still comes with a bonus gift), a cart, and the
-  customer's orders (time, items, total, status, pay-by time, bonus gift while
-  the order awaits payment or is paid,
+  contents, whether a combo still comes with a bonus gift; on a sold-out item,
+  and on a combo where "Bonus gifts have run out" or that is sold out,
+  "Next batch: <time> · <countdown>", ticking every second), a cart with a
+  *Checkout* button, and the customer's orders (time, items, total, status,
+  pay-by time, ready-around time, bonus gift while the order goes ahead,
   *Cancel* while awaiting payment or paid). Statuses: Awaiting payment, Paid,
-  Payment failed, Expired, Cancelled, Refunded; the page looks again every
-  3 seconds while an order awaits payment and for a minute after placing or
-  cancelling one. Every order is sent with a fresh `Idempotency-Key`.
+  Preparing, Ready for pickup, Picked up, Payment failed, Expired, Cancelled,
+  Refunded; a notice says when an order is ready for pickup. A sold-out
+  limited item has *Join waitlist* (then "On the waitlist" with *Leave*); a
+  unit held for you shows "A Hero Burger is held for you until ..." with
+  *Check out*. The page looks again every 3 seconds while an order or a
+  waitlist entry is still open.
+- **Checkout.** `/checkout` shows the lines (and whether each combo comes with
+  its gift), the total, when it should be ready, the pickup name and the
+  payment method ("MockPay test card"; there are no card fields). *Place
+  order* then shows "Processing payment…" until the order is paid (or the
+  payment failed). One `Idempotency-Key` per checkout. `/checkout?claim=<id>`
+  checks out a unit held for you on the waitlist.
 - **Staff site.** `/staff/login` has no sign-up (staff accounts come from
   `seed.py`) and refuses customer accounts. `/staff` shows the orders needing
-  attention (refunds that failed, payments not confirmed), the inventory, and forms to add a
-  release batch, add bonus gifts, and create a new item or a new combo.
+  attention (refunds that failed, payments not confirmed), the pickup queue
+  (customer, items, "Give 1 bonus gift", ready by, status, and one button for
+  the next step: Start preparing / Ready for pickup / Picked up), the
+  inventory, and forms to add a release batch, add bonus gifts, and create a
+  new item or a new combo.
 
 Each browser tab keeps its own login (the token is in `sessionStorage`), so
 one tab can be the customer site and another the staff site. Without a valid
@@ -240,6 +262,20 @@ with the correlation id. Set `API_URL` or `PAYMENT_URL` to run it against
 other ports. Afterwards, open the "Payment worker" window again (or rerun
 `start.bat`) so orders placed on the website get paid.
 
+### Waitlist: a returned unit goes to the first person waiting
+
+With the API and MockPay running (the "Payment worker" window may stay open):
+
+```powershell
+python scripts/waitlist_demo.py
+```
+
+Alice buys every Hero Burger; Bob joins the waitlist; Alice cancels a
+one-burger order. The burger is held for Bob (his entry is `OFFERED`) and the
+menu still shows 0, so Alice's new order gets `SOLD_OUT`. Bob claims it, the
+payment worker charges it, and staff take it through `PREPARING`, `READY` and
+`PICKED_UP`. A sample run is in `waitlist_demo_output.txt`.
+
 ### Concurrency and security
 
 ```powershell
@@ -274,6 +310,9 @@ python -m pytest -q
 | `tests/test_contract.py` | the committed `openapi.json` equals the contract the code generates | nothing |
 | `tests/test_worker.py` | every branch of the payment worker with a fake provider and a test clock: paid, declined, timeout then asked, retries and backoff then give up, backoff jitter within ×0.5–×1.5 and fixed when the random numbers are injected, expiry, no charge for an expired or cancelled order, an earlier charge found after expiry and refunded, a charge never confirmed in 5 tries found later and refunded (or sent to staff), a decline never looked up, cancel during a charge refunded, refund failing → needs attention, a crashed worker's entry sent after its lease | nothing |
 | `tests/test_worker_postgres.py` | the worker's SQL: two workers never claim the same entry (`SKIP LOCKED`), results commit with the order and the stock, expiry and a failed refund | PostgreSQL running |
+| `tests/test_pickup.py` | the pickup steps one at a time, no cancelling once preparing, the staff queue with its gifts, `readyBy` | nothing |
+| `tests/test_waitlist.py` | waitlist rules (who may join, hand-over of returned units, holds that lapse or are left, claiming) and the use cases in memory | nothing |
+| `tests/test_waitlist_postgres.py` | a unit coming back while another customer orders the same item: the person waiting gets it, the buyer gets `SOLD_OUT`, stock never below 0 (5 rounds) | PostgreSQL running |
 | `tests/test_mockpay.py` | MockPay: one charge per idempotency key, lookup by key, each `X-Demo-*` header (decline, timeout still charges, unavailable, refund, slow lookups) | nothing |
 
 `test_service.py` and `test_worker_postgres.py` reset the database to the demo
@@ -293,10 +332,11 @@ python scripts/conformance.py
 ```
 
 It logs in as `alice`, saves the report to `conformance_output.txt`, and
-resets the demo data afterwards (it places many orders). Two warnings in the
+resets the demo data afterwards (it places many orders). Three warnings in the
 report are expected: random usernames get 401 and Alice gets 403 on the
-staff-only routes; and most generated order lines name items that are not on
-the menu (422 `UNKNOWN_ITEM`), because the menu is data, not part of the schema.
+staff-only routes; most generated order lines name items that are not on
+the menu (422 `UNKNOWN_ITEM`), because the menu is data, not part of the schema;
+and random order and waitlist ids are not found (404).
 The staff routes were also fuzzed once with a staff token (927 cases, no 5xx).
 
 ## Error model
@@ -315,7 +355,11 @@ Every error has the same shape:
 | 403 | `FORBIDDEN` (wrong role) | No |
 | 404 | `ORDER_NOT_FOUND` (also for someone else's order), `ITEM_NOT_FOUND`, `HTTP_ERROR` | No |
 | 409 | `SOLD_OUT` | Not with the same key (it replays `SOLD_OUT`); order later with a new key |
-| 409 | `ORDER_NOT_CANCELLABLE` (failed, expired or refunded) | No |
+| 409 | `ORDER_NOT_CANCELLABLE` (being prepared, or already ended) | No |
+| 409 | `ORDER_NOT_ADVANCEABLE` (staff: no next pickup step) | No |
+| 409 | `ITEM_NOT_SOLD_OUT`, `ALREADY_ON_WAITLIST`, `OFFER_NOT_AVAILABLE`, `WAITLIST_ENTRY_CLOSED` (waitlist) | No |
+| 404 | `WAITLIST_ENTRY_NOT_FOUND` (also for someone else's entry) | No |
+| 422 | `WAITLIST_NOT_ALLOWED` (only limited single items) | No |
 | 409 | `USERNAME_TAKEN` | No: register with another username |
 | 409 | `ITEM_ID_TAKEN` | No: choose another id |
 | 422 | `PER_ORDER_LIMIT`, `UNKNOWN_ITEM` | No: change the order and use a new key |
@@ -337,8 +381,28 @@ bonus-gift row (`ORDER BY combo_id FOR UPDATE`). It checks stock, takes
 units, writes the order, and writes the idempotency record with
 `INSERT ... ON CONFLICT DO NOTHING`, all before one commit. Because every
 transaction (including cancel) takes its locks in the same order, two orders
-can never wait on each other in a circle. The `CHECK (remaining >= 0)`
-constraints are a last line of defence in the database.
+can never wait on each other in a circle. The waitlist adds one more layer at
+the end: batches, then gifts, then the waitlist rows (`ORDER BY item_id,
+created_at, id FOR UPDATE`). Returning stock, passing on a lapsed hold and
+leaving the waitlist all lock in that order; claiming a held unit locks only
+its own waitlist row and no batch, so it never waits for a lock while holding
+one that the others need. The `CHECK (remaining >= 0)` constraints are a last
+line of defence in the database.
+
+## Waitlist
+
+Only limited single items have a waitlist (a combo is sold out because one of
+its items is: wait for that item), and only while the item is sold out. Each
+customer joins at most once per item (`UNIQUE (item_id, user_id)`). When a
+unit comes back (a cancel, a failed or expired payment), `return_stock()`
+gives it back to its batch and, **in the same transaction**, holds it for the
+first person waiting: the batch gives the unit up again, the entry becomes
+`OFFERED` with `batch_id` and `offer_expires_at` (10 minutes,
+`domain.OFFER_WINDOW`). The unit is never on sale in between, so whoever
+refreshes the page cannot take it. `POST /waitlist/{id}/claim` turns the held
+unit into a one-unit order (no batch changes) that is paid like any order. A
+hold that lapses (the worker checks every round) or whose holder leaves goes
+to the next person waiting, or back on sale if nobody is.
 
 ## Payments: outbox, worker and MockPay
 
@@ -401,8 +465,8 @@ processes. Passwords, tokens and the database URL are never logged.
 
 ## Not done (future work)
 
-The waitlist (its table exists in migration 002); staff moving paid orders
-through preparing / ready / picked up; order rules; combo suggestions; the
-backward-compatible `choices` field on combo lines; a way for staff to mark
-an order needing attention as resolved; Docker Compose (the project runs
-with one documented command, `start.bat`).
+Order rules; combo suggestions; the backward-compatible `choices` field on
+combo lines; pickup numbers (staff match orders by the customer's username);
+a way for staff to mark an order needing attention as resolved; rejoining a
+waitlist after leaving or claiming; Docker Compose (the project runs with one
+documented command, `start.bat`).
