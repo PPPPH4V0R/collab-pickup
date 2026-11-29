@@ -1,11 +1,11 @@
 Schemathesis v4.33.2
 ━━━━━━━━━━━━━━━━━━━━
 
- ✅  Loaded specification from http://127.0.0.1:8001/openapi.json (in 0.48s)
+ ✅  Loaded specification from http://127.0.0.1:8001/openapi.json (in 0.47s)
 
      Base URL:         http://127.0.0.1:8001/
      Specification:    Open API 3.1.0
-     Operations:       19 selected / 19 total
+     Operations:       22 selected / 22 total
 
  ✅  API capabilities:
 
@@ -14,35 +14,38 @@ Schemathesis v4.33.2
 
  ✅  Examples (in 0.69s)
 
-     ✅  4 passed  ⏭  15 skipped
+     ✅  4 passed  ⏭  18 skipped
 
- ✅  Coverage (in 2.76s)
+ ✅  Coverage (in 2.98s)
 
-     ✅ 19 passed
+     ✅ 22 passed
 
- ✅  Fuzzing (in 12.54s)
+ ✅  Fuzzing (in 13.12s)
 
-     ✅ 19 passed
+     ✅ 22 passed
 
- ✅  Stateful (in 3.05s)
+ ✅  Stateful (in 2.54s)
 
-     Scenarios:    61
-     API Links:    12 covered / 27 selected / 27 total (27 inferred)
+     Scenarios:    54
+     API Links:    9 covered / 29 selected / 29 total (29 inferred)
 
-     ✅ 61 passed
+     ✅ 54 passed
 
 =================================== WARNINGS ===================================
 
-Authentication failed: 7 operations returned only 401/403 responses
+Authentication failed: 10 operations returned only 401/403 responses
 
 401 Unauthorized (1 operation):
   - POST /auth/login
-403 Forbidden (6 operations):
+403 Forbidden (9 operations):
+  - DELETE /order-rules/{rule_id}
+  - GET /order-rules
   - GET /staff/orders
   - GET /staff/orders-needing-attention
   - POST /items
   - POST /items/{item_id}/batches
   - POST /items/{item_id}/bonus-gifts
+  - POST /order-rules
   - POST /staff/orders/{order_id}/advance
 
 💡 Ensure valid authentication credentials are set via `--auth` or `-H`
@@ -53,9 +56,8 @@ Missing test data: 1 operation repeatedly returned 404 Not Found, preventing tes
 
 💡 Add a link from POST /items/{item_id}/waitlist, or supply the identifiers it returns in your config file
 
-Schema validation mismatch: 2 operations mostly rejected generated data due to validation errors, indicating schema constraints don't match API validation
+Schema validation mismatch: 1 operation mostly rejected generated data due to validation errors, indicating schema constraints don't match API validation
 
-  - POST /items/{item_id}/waitlist
   - POST /orders
 
 💡 Check your schema constraints - API validation may be stricter than documented
@@ -63,8 +65,8 @@ Schema validation mismatch: 2 operations mostly rejected generated data due to v
 =================================== SUMMARY ====================================
 
 API Operations:
-  Selected: 19/19
-  Tested: 19
+  Selected: 22/22
+  Tested: 22
 
 Test Phases:
   ✅ Examples
@@ -73,13 +75,13 @@ Test Phases:
   ✅ Stateful
 
 Warnings:
-  ⚠️ Authentication failed: 7 operations returned only 401/403 responses
+  ⚠️ Authentication failed: 10 operations returned only 401/403 responses
   ⚠️ Missing test data: 1 operation repeatedly returned 404 responses
-  ⚠️ Schema validation mismatch: 2 operations mostly rejected generated data
+  ⚠️ Schema validation mismatch: 1 operation mostly rejected generated data
 
 Test cases:
-  1339 generated, 1339 passed
+  1489 generated, 1489 passed
 
 Seed: 387
 
-============================= 3 warnings in 19.25s =============================
+============================= 3 warnings in 19.53s =============================

@@ -30,7 +30,9 @@ MockPay (port 4000), PostgreSQL (port 5434).
 - `GET /menu`: items and combos with live availability; whether each combo still has its bonus gift; `nextRelease` (a single item: when its next batch goes on sale; a combo: when its next bonus gifts are released, with `nextBonusGifts`); `readyIfOrderedNow`
 - `POST /orders`: place an order; `Idempotency-Key` header required
   - combos are expanded into their items; one stock pool per item
+  - an order line may carry optional `choices` for a combo, e.g. `{"drink": "drink-lemonade"}` instead of the default Blue Soda; a line without choices gets the defaults, exactly as before; a choice the slot does not offer → `422 INVALID_CHOICE`
   - per-order limits (e.g. at most 2 Hero Burgers per order, alone or in combos)
+  - the shop's order rules (e.g. at least 1 drink per order, counting the drink inside a combo) → `422 ORDER_RULE_VIOLATION` with a sentence saying what is missing
   - units are taken from the earliest released batch
   - one bonus gift per combo while gifts last; when gifts run out the order still succeeds with `included: false`
   - the batch rows and bonus-gift rows are locked with `SELECT ... FOR UPDATE` in a fixed order (no overselling, no deadlock)
@@ -41,6 +43,7 @@ MockPay (port 4000), PostgreSQL (port 5434).
 - `GET /orders`, `GET /orders/{id}`: your own orders only (someone else's order → `404`)
 - `POST /orders/{id}/cancel`: cancel your own order while it awaits payment or is paid; units go back to their batches (or to the waitlist, below), gifts to the gift count, and a paid order is refunded (`CANCELLED`, then `REFUNDED`). Once it is being prepared it can no longer be cancelled (`409 ORDER_NOT_CANCELLABLE`)
 - Pickup (staff only): `GET /staff/orders` is the queue of paid orders not picked up yet, with the customer and the bonus gifts to hand over; `POST /staff/orders/{id}/advance` moves an order one step: `PAID` → `PREPARING` → `READY` → `PICKED_UP` (no skipping: `409 ORDER_NOT_ADVANCEABLE`)
+- Order rules (staff only): `GET /order-rules`, `POST /order-rules` (`{category, minQty}`: at least minQty food / drink / other items per order), `DELETE /order-rules/{id}` (switches it off). No rule is active in the demo data
 - Waitlist (customers) for a sold-out limited single item: `POST /items/{id}/waitlist`, `GET /waitlist`, `DELETE /waitlist/{id}`, `POST /waitlist/{id}/claim`. A unit that comes back goes straight to the first person waiting and is held for them for 10 minutes; it never shows as on sale (see "Waitlist")
 - `POST /items/{id}/batches` (staff only): schedule a release batch
 - `POST /items` (staff only): add a single item or a combo to the menu. A combo is made of existing single items and uses their stock and per-order limits; a new limited item shows as sold out until it gets a batch. Id taken → `409 ITEM_ID_TAKEN`; a broken menu rule → `422 INVALID_ITEM` with `details.reason`
@@ -60,10 +63,24 @@ MockPay (port 4000), PostgreSQL (port 5434).
 the first version of the contract; orders gained new status values (`PAID`,
 `FAILED`, `EXPIRED`, `REFUNDED`, `PREPARING`, `READY`, `PICKED_UP`) in the
 existing `status` string and a new field `readyBy`; menu entries gained
-`nextRelease` and `nextBonusGifts`, the menu `readyIfOrderedNow`, and adding bonus
-gifts an optional `releaseAt`. These are **backward-compatible**
-changes: they only add operations, fields and values, no field was removed or renamed,
-so existing clients keep working unchanged. Items cannot be edited or deleted
+`nextRelease`, `nextBonusGifts`, `category` and `choices`, the menu
+`readyIfOrderedNow`, adding bonus gifts an optional `releaseAt`, new items an
+optional `category`, the order rules operations were added, and **order lines
+gained the optional `choices` field** (the change the proposal planned: "add an
+optional choices field to combo lines; clients that omit it get the default
+item"). These are **backward-compatible** changes: they only add operations,
+optional request fields, response fields and values; no field was removed or
+renamed and no request field became required, so existing clients keep
+working unchanged. A Milestone request body still orders the default drink
+(`tests/test_choices.py`), and it gets the same idempotency fingerprint as
+before (lines are fingerprinted without empty fields).
+
+The check is automated: `python scripts/compat_check.py` takes the Milestone
+contract from Git (`git show f255bfe:openapi.json`), compares it with today's
+`openapi.json`, and fails if any operation, parameter or response field was
+removed, a response field that was always present became optional, or a
+request gained a required field; then it lists every addition. The last
+report is in `compat_output.txt` (0 breaking changes). Items cannot be edited or deleted
 through the API on purpose: existing orders refer to them (their lines, prices
 and batches), and changing or removing an item would rewrite order history.
 
@@ -88,11 +105,11 @@ app/
 mockpay/app.py   MockPay, the stand-in payment provider (its own process, data in memory;
                  failures forced per request with X-Demo-* headers)
 migrations/      001_core.sql, 002_waitlist_outbox.sql, 003_payments.sql, 004_pickup_waitlist.sql,
-                 005_rejoin_gift_releases.sql
+                 005_rejoin_gift_releases.sql, 006_choices_order_rules.sql
 migrate.py       applies the migrations in order, once each
 seed.py          resets the database to the demo data
 scripts/         payment_demo.py, waitlist_demo.py, race.py, double_submit.py, attacks.py,
-                 conformance.py, export_openapi.py
+                 conformance.py, compat_check.py, export_openapi.py
 tests/           pytest tests (see "Running the tests")
 static/          customer site (login, customer, checkout) and staff site (staff-login, staff):
                  .html + .js each; style.css and api.js shared
@@ -227,6 +244,34 @@ To refresh the contract file after changing the API: `python scripts/export_open
 `tests/test_contract.py` fails until you do, so the committed contract never
 falls behind the code.
 
+## Running on macOS or Linux
+
+`start.bat`, `stop.bat` and `db.ps1` are for Windows. Elsewhere, use any
+PostgreSQL (14 or newer) and run the same steps by hand:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env          # then set DATABASE_URL, JWT_SECRET and PAYMENT_URL
+createdb collab_pickup        # or any database that DATABASE_URL points to
+python migrate.py             # applies migrations/*.sql in order
+python seed.py                # demo data
+```
+
+Then start the three processes, each in its own terminal (with the virtual
+environment active):
+
+```bash
+uvicorn mockpay.app:app --host 127.0.0.1 --port 4000 --no-access-log   # payment provider
+python -m app.worker                                                   # payment worker
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log      # API and website
+```
+
+The customer site is http://127.0.0.1:8000/customer and the staff site
+http://127.0.0.1:8000/staff. The demo scripts and tests run the same way
+(`python scripts/payment_demo.py`, `python -m pytest -q`).
+
 ## Demo scripts
 
 All of them reset the database to the demo data first.
@@ -317,6 +362,8 @@ python -m pytest -q
 | `tests/test_pickup.py` | the pickup steps one at a time, no cancelling once preparing, the staff queue with its gifts, `readyBy` | nothing |
 | `tests/test_waitlist.py` | waitlist rules (who may join, hand-over of returned units, holds that lapse or are left, claiming) and the use cases in memory | nothing |
 | `tests/test_waitlist_postgres.py` | a unit coming back while another customer orders the same item: the person waiting gets it, the buyer gets `SOLD_OUT`, stock never below 0 (5 rounds); 8 concurrent joins by one customer make one open entry, and they can join again after leaving | PostgreSQL running |
+| `tests/test_choices.py` | combo choices: defaults without choices, a choice replaces its slot's default, invalid choices refused, limits and availability with choices, a Milestone request body still orders the default drink, same key with another choice is a reuse | nothing |
+| `tests/test_order_rules.py` | order rules: the drink inside a combo counts, a switched-off rule does not apply, the sentences; adding and removing a rule | nothing |
 | `tests/test_bonus_releases.py` | scheduled bonus gifts: shown on the menu, released once when due, a past time means now; on PostgreSQL, three workers releasing while 10 orders take gifts: released once, the counts balance | PostgreSQL for the last test |
 | `tests/test_mockpay.py` | MockPay: one charge per idempotency key, lookup by key, each `X-Demo-*` header (decline, timeout still charges, unavailable, refund, slow lookups) | nothing |
 
@@ -372,6 +419,9 @@ Every error has the same shape:
 | 422 | `BATCH_NOT_ALLOWED` | No |
 | 422 | `INVALID_ITEM` | No: fix the item as `details.reason` says |
 | 422 | `NOT_A_COMBO` | No: bonus gifts are for combos |
+| 422 | `INVALID_CHOICE` | No: pick one of the slot's options from the menu, new key |
+| 422 | `ORDER_RULE_VIOLATION` | No: add what the message asks for, new key |
+| 404 | `ORDER_RULE_NOT_FOUND` (staff) | No |
 | 500 | `INTERNAL_ERROR` | Yes, with the **same** Idempotency-Key: it replays or places the order once |
 
 The same catalog, with what a client should do for each code, is in the
@@ -484,7 +534,9 @@ processes. Passwords, tokens and the database URL are never logged.
 
 ## Not done (future work)
 
-Order rules; combo suggestions; the backward-compatible `choices` field on
-combo lines; pickup numbers (staff match orders by the customer's username);
-a way for staff to mark an order needing attention as resolved; Docker
-Compose (the project runs with one documented command, `start.bat`).
+Combo suggestions; pickup numbers (staff match orders by the customer's
+username); a way for staff to mark an order needing attention as resolved;
+choosing a different drink for each unit of the same combo in one order (the
+website applies one choice to every unit of a combo line; the API takes one
+line per choice); Docker Compose (the project runs with one documented
+command, `start.bat`).
