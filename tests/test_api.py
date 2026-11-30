@@ -215,6 +215,15 @@ def test_scheduled_gifts_need_a_time_zone():
 
 # ---------- combo choices ----------
 
+def test_a_release_time_near_year_1_gives_400_not_500():
+    # Such a time could be stored but not read back in every time zone.
+    for path in ("/items/burger-hero/batches", "/items/combo-hero-set/bonus-gifts"):
+        response = client.post(path, json={"releaseAt": "0001-01-01T00:00:00+05:00",
+                                           "quantity": 1}, headers=STAFF)
+        assert response.status_code == 400
+        assert_error_shape(response, "VALIDATION_ERROR")
+
+
 def test_an_invalid_choice_gives_422():
     # Reaches the database: the menu decides which choices exist.
     response = client.post("/orders", headers={**ALICE, "Idempotency-Key": secrets.token_hex(8)},

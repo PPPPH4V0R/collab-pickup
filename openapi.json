@@ -1986,7 +1986,7 @@
             "type": "string",
             "format": "date-time",
             "title": "Releaseat",
-            "description": "With a time zone, e.g. 2026-11-13T14:00:00-05:00"
+            "description": "With a time zone, e.g. 2026-11-13T14:00:00-05:00; years 2000-2100."
           },
           "quantity": {
             "type": "integer",
@@ -2054,7 +2054,7 @@
               }
             ],
             "title": "Releaseat",
-            "description": "Optional, with a time zone. Leave it out (or give a past time) to add the gifts now; a later time schedules them."
+            "description": "Optional, with a time zone (years 2000-2100). Leave it out (or give a past time) to add the gifts now; a later time schedules them."
           }
         },
         "type": "object",

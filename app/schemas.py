@@ -189,9 +189,20 @@ class StaffOrderListResponse(BaseModel):
 
 # ---------- staff ----------
 
+def sensible_year(value):
+    """A release time in years 2000-2100. Far-off dates are typing mistakes,
+    and one near year 1 cannot even be read back in every time zone."""
+    if value is not None and not 2000 <= value.year <= 2100:
+        raise ValueError("releaseAt must be between the years 2000 and 2100")
+    return value
+
+
 class BatchRequest(BaseModel):
-    releaseAt: AwareDatetime = Field(description="With a time zone, e.g. 2026-11-13T14:00:00-05:00")
+    releaseAt: AwareDatetime = Field(description=(
+        "With a time zone, e.g. 2026-11-13T14:00:00-05:00; years 2000-2100."))
     quantity: int = Field(ge=1, le=1000)
+
+    _year = field_validator("releaseAt")(sensible_year)
 
 
 PRICE_PATTERN = r"^\d{1,6}(\.\d{1,2})?$"       # a string, e.g. "12.50": no floats for money
@@ -266,8 +277,10 @@ class ItemPatchResponse(MenuItem):
 class BonusGiftsRequest(BaseModel):
     quantity: int = Field(ge=1, le=1000)
     releaseAt: AwareDatetime | None = Field(default=None, description=(
-        "Optional, with a time zone. Leave it out (or give a past time) to add the "
-        "gifts now; a later time schedules them."))
+        "Optional, with a time zone (years 2000-2100). Leave it out (or give a past "
+        "time) to add the gifts now; a later time schedules them."))
+
+    _year = field_validator("releaseAt")(sensible_year)
 
 
 class WaitlistEntryOut(BaseModel):
