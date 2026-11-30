@@ -16,3 +16,6 @@ __pycache__/
 # Schemathesis working files
 .schemathesis/
 .hypothesis/
+
+# Editor settings (JetBrains)
+.idea/
