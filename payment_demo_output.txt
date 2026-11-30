@@ -17,16 +17,16 @@ Demo data reset. API http://127.0.0.1:8001, MockPay http://127.0.0.1:4001
   stock before : 9 burgers on sale, 2 gifts left
   placed       : PENDING_PAYMENT, CAD 19.00 -- 8 burgers on sale, 1 gift left
   +2.1 s       : PAID
-  MockPay      : one charge for key charge-ord_1e7a4458efee2d19: ch_1b5a7d2d52
-  our order    : charge_id ch_1b5a7d2d52 -- the worker asked instead of charging again
+  MockPay      : one charge for key charge-ord_fcbd3e0661ed58a5: ch_e0c95277e9
+  our order    : charge_id ch_e0c95277e9 -- the worker asked instead of charging again
 
 === 4. MockPay is down until the payment window closes (every call: X-Demo-Fail: unavailable) ===
   stock before : 8 burgers on sale, 1 gift left
   placed       : PENDING_PAYMENT, CAD 19.00 -- 7 burgers on sale, 0 gifts left
-  try 1        : failed (provider answered 503), next try in 1.3 s
-  try 2        : failed (provider answered 503), next try in 1.7 s
+  try 1        : failed (provider answered 503), next try in 0.6 s
+  try 2        : failed (provider answered 503), next try in 2.1 s
   time passes  : the payment window closes
-  +0.1 s       : EXPIRED
+  +0.0 s       : EXPIRED
   stock after  : 8 burgers on sale, 1 gift left  (given back)
   -- MockPay comes back (no more demo headers) --
   charge       : not sent: the order had expired, and MockPay has no charge from an earlier try
@@ -35,28 +35,28 @@ Demo data reset. API http://127.0.0.1:8001, MockPay http://127.0.0.1:4001
 === 5. The charge is made, but no answer comes, not even to a lookup (charges: timeout; every call: X-Demo-Slow: 3) ===
   stock before : 8 burgers on sale, 1 gift left
   placed       : PENDING_PAYMENT, CAD 19.00 -- 7 burgers on sale, 0 gifts left
-  try 1        : failed (no answer within 2.0 s), next try in 1.0 s
+  try 1        : failed (no answer within 2.0 s), next try in 1.1 s
   time passes  : the payment window closes
-  +0.1 s       : EXPIRED
+  +0.0 s       : EXPIRED
   stock after  : 8 burgers on sale, 1 gift left  (given back)
   -- MockPay answers again (no more demo headers) --
-  +1.3 s       : REFUNDED
-  MockPay      : charge ch_d96eb5b5e4 was made by try 1; the worker only looked it up,
+  +1.4 s       : REFUNDED
+  MockPay      : charge ch_ad53011914 was made by try 1; the worker only looked it up,
                : sent no new charge, and refunded it because the order had expired
   stock after  : 8 burgers on sale, 1 gift left  (unchanged: given back only once)
 
 === 6. The charge is made, but no answer comes for all 5 tries (charges: timeout; every call: X-Demo-Slow: 3) ===
   stock before : 8 burgers on sale, 1 gift left
   placed       : PENDING_PAYMENT, CAD 19.00 -- 7 burgers on sale, 0 gifts left
-  try 1        : failed (no answer within 2.0 s), next try in 1.3 s
-  try 2        : failed (no answer within 2.0 s), next try in 1.9 s
-  try 3        : failed (no answer within 2.0 s), next try in 4.8 s
-  try 4        : failed (no answer within 2.0 s), next try in 11.7 s
-  +15.9 s      : FAILED
+  try 1        : failed (no answer within 2.0 s), next try in 1.0 s
+  try 2        : failed (no answer within 2.0 s), next try in 1.5 s
+  try 3        : failed (no answer within 2.0 s), next try in 4.6 s
+  try 4        : failed (no answer within 2.0 s), next try in 7.7 s
+  +12.0 s      : FAILED
   stock after  : 8 burgers on sale, 1 gift left  (given back: nobody waits for an unknown payment)
   -- MockPay answers again; the worker is still checking for the money --
-  +1.8 s       : REFUNDED
-  MockPay      : charge ch_30b055a740 from try 1 was found and refunded
+  +1.7 s       : REFUNDED
+  MockPay      : charge ch_74dcba99f2 from try 1 was found and refunded
 
 === 7. Customer cancels a paid order (no demo headers) ===
   stock before : 8 burgers on sale, 1 gift left
@@ -72,4 +72,4 @@ Demo data reset. API http://127.0.0.1:8001, MockPay http://127.0.0.1:4001
   +0.1 s       : PAID
   cancel       : CANCELLED
   refund       : gave up after 5 tries: provider answered 503
-  staff list   : alice, CAD 19.00, charge ch_ce532421d5 -- a person refunds it by hand
+  staff list   : alice, CAD 19.00, charge ch_1945b4fb21 -- a person refunds it by hand

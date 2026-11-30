@@ -1,63 +1,72 @@
 Schemathesis v4.33.2
 ━━━━━━━━━━━━━━━━━━━━
 
- ✅  Loaded specification from http://127.0.0.1:8001/openapi.json (in 0.45s)
+ ✅  Loaded specification from http://127.0.0.1:8001/openapi.json (in 0.40s)
 
      Base URL:         http://127.0.0.1:8001/
      Specification:    Open API 3.1.0
-     Operations:       23 selected / 23 total
+     Operations:       25 selected / 25 total
 
  ✅  API capabilities:
 
      Supports NULL byte in headers:                            ✘
      Accepts backslash and control characters in URL paths:    ✓
 
- ✅  Examples (in 0.69s)
+ ✅  Examples (in 0.60s)
 
-     ✅  5 passed  ⏭  18 skipped
+     ✅  6 passed  ⏭  19 skipped
 
- ✅  Coverage (in 3.40s)
+ ✅  Coverage (in 4.40s)
 
-     ✅ 23 passed
+     ✅ 25 passed
 
- ✅  Fuzzing (in 13.67s)
+ ✅  Fuzzing (in 15.75s)
 
-     ✅ 23 passed
+     ✅ 25 passed
 
- ✅  Stateful (in 2.60s)
+ ✅  Stateful (in 2.94s)
 
-     Scenarios:    65
-     API Links:    7 covered / 21 selected / 21 total (21 inferred)
+     Scenarios:    61
+     API Links:    4 covered / 29 selected / 29 total (29 inferred)
 
-     ✅ 65 passed
+     ✅ 61 passed
 
 =================================== WARNINGS ===================================
 
-Authentication failed: 13 operations returned only 401/403 responses
+Authentication failed: 15 operations returned only 401/403 responses
 
 401 Unauthorized (1 operation):
   - POST /auth/login
-403 Forbidden (12 operations):
+403 Forbidden (14 operations):
   - DELETE /order-rules/{rule_id}
   - GET /gifts
   - GET /order-rules
   - GET /staff/orders
   - GET /staff/orders-needing-attention
+  - PATCH /items/{item_id}
   - POST /gifts
   - POST /gifts/{gift_id}/stock
   - POST /items
   - POST /items/{item_id}/batches
   - POST /items/{item_id}/bonus-gifts
+  - POST /items/{item_id}/replace
   - POST /order-rules
   - POST /staff/orders/{order_id}/advance
 
 💡 Ensure valid authentication credentials are set via `--auth` or `-H`
 
-Missing test data: 1 operation repeatedly returned 404 Not Found, preventing tests from reaching your API's core logic
+Missing test data: 3 operations repeatedly returned 404 Not Found, preventing tests from reaching your API's core logic
 
+No links point to this operation - GET /waitlist appears to supply the data it needs:
   - DELETE /waitlist/{entry_id}
 
 💡 Add a link from GET /waitlist, or supply the identifiers it returns in your config file
+
+No links point to these operations - POST /orders appears to supply the data they need (2 operations):
+  - GET /orders/{order_id}
+  - POST /orders/{order_id}/cancel
+
+💡 Add a link from POST /orders, or supply the identifiers it returns in your config file
 
 Schema validation mismatch: 1 operation mostly rejected generated data due to validation errors, indicating schema constraints don't match API validation
 
@@ -68,8 +77,8 @@ Schema validation mismatch: 1 operation mostly rejected generated data due to va
 =================================== SUMMARY ====================================
 
 API Operations:
-  Selected: 23/23
-  Tested: 23
+  Selected: 25/25
+  Tested: 25
 
 Test Phases:
   ✅ Examples
@@ -78,13 +87,13 @@ Test Phases:
   ✅ Stateful
 
 Warnings:
-  ⚠️ Authentication failed: 13 operations returned only 401/403 responses
-  ⚠️ Missing test data: 1 operation repeatedly returned 404 responses
+  ⚠️ Authentication failed: 15 operations returned only 401/403 responses
+  ⚠️ Missing test data: 3 operations repeatedly returned 404 responses
   ⚠️ Schema validation mismatch: 1 operation mostly rejected generated data
 
 Test cases:
-  1706 generated, 1706 passed
+  2174 generated, 2174 passed
 
 Seed: 387
 
-============================= 3 warnings in 20.55s =============================
+============================= 3 warnings in 23.86s =============================
