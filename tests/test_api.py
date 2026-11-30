@@ -334,6 +334,88 @@ def test_linking_a_gift_that_does_not_exist_gives_422():
     assert_error_shape(response, "INVALID_ITEM")
 
 
+# ---------- staff: hiding items and editing combos ----------
+
+def new_single(headers=STAFF):
+    body = {"id": f"tea_{secrets.token_hex(4)}", "name": "Tea", "kind": "single",
+            "price": "3.00", "limited": False}
+    client.post("/items", json=body, headers=headers)
+    return body["id"]
+
+
+def test_customers_cannot_hide_or_edit():
+    assert client.patch("/items/fries", json={"hidden": True}, headers=ALICE).status_code == 403
+    response = client.post("/items/combo-hero-set/replace", json=new_combo_body(), headers=ALICE)
+    assert response.status_code == 403
+    assert_error_shape(response, "FORBIDDEN")
+
+
+def test_hiding_an_unknown_item_gives_404():
+    response = client.patch("/items/nope-404", json={"hidden": True}, headers=STAFF)
+    assert response.status_code == 404
+    assert_error_shape(response, "ITEM_NOT_FOUND")
+
+
+def test_a_hidden_item_is_off_the_menu_and_ordering_it_gives_422():
+    tea = new_single()
+    hidden = client.patch(f"/items/{tea}", json={"hidden": True}, headers=STAFF)
+    assert (hidden.status_code, hidden.json()["hidden"], hidden.json()["usedByCombos"]) ==         (200, True, [])
+    public = [i["id"] for i in client.get("/menu").json()["items"]]
+    as_customer = [i["id"] for i in client.get("/menu?includeHidden=true",
+                                               headers=ALICE).json()["items"]]
+    as_staff = [i["id"] for i in client.get("/menu?includeHidden=true",
+                                            headers=STAFF).json()["items"]]
+    assert tea not in public and tea not in as_customer and tea in as_staff
+    response = client.post("/orders", json={"lines": [{"itemId": tea, "qty": 1}]},
+                           headers={**ALICE, "Idempotency-Key": secrets.token_hex(8)})
+    assert response.status_code == 422
+    assert_error_shape(response, "ITEM_HIDDEN")
+
+
+def test_editing_a_combo_gives_201_then_the_old_one_is_hidden():
+    old = new_combo_body()
+    client.post("/items", json=old, headers=STAFF)
+    tea = new_single()
+    new = {**new_combo_body(), "components": [{"itemId": "drink-blue-soda", "qty": 1}],
+           "slots": [{"slot": "drink", "default": "drink-blue-soda", "options": [tea]}]}
+    response = client.post(f"/items/{old['id']}/replace", json=new, headers=STAFF)
+    assert response.status_code == 201
+    assert response.json()["choices"][0]["optionNames"] == ["Blue Soda", "Tea"]
+    again = client.post(f"/items/{old['id']}/replace", json=new_combo_body(), headers=STAFF)
+    assert again.status_code == 422
+    assert_error_shape(again, "ITEM_HIDDEN")
+
+
+def test_editing_into_a_taken_id_gives_409_and_changes_nothing():
+    old = new_combo_body()
+    client.post("/items", json=old, headers=STAFF)
+    response = client.post(f"/items/{old['id']}/replace",
+                           json={**new_combo_body(), "id": "combo-snack-set"}, headers=STAFF)
+    assert response.status_code == 409
+    assert_error_shape(response, "ITEM_ID_TAKEN")
+    menu = [i["id"] for i in client.get("/menu").json()["items"]]
+    assert old["id"] in menu
+
+
+def test_editing_what_is_not_a_combo_gives_404_or_422():
+    missing = client.post("/items/nope-404/replace", json=new_combo_body(), headers=STAFF)
+    assert missing.status_code == 404
+    assert_error_shape(missing, "ITEM_NOT_FOUND")
+    single = client.post("/items/fries/replace", json=new_combo_body(), headers=STAFF)
+    assert single.status_code == 422
+    assert_error_shape(single, "NOT_A_COMBO")
+
+
+def test_a_choice_with_a_hidden_option_gives_422():
+    tea = new_single()
+    client.patch(f"/items/{tea}", json={"hidden": True}, headers=STAFF)
+    body = {**new_combo_body(), "components": [{"itemId": "drink-blue-soda", "qty": 1}],
+            "slots": [{"slot": "drink", "default": "drink-blue-soda", "options": [tea]}]}
+    response = client.post("/items", json=body, headers=STAFF)
+    assert response.status_code == 422
+    assert_error_shape(response, "INVALID_ITEM")
+
+
 def test_every_response_carries_a_request_id():
     assert client.get("/healthz").headers["X-Request-ID"].startswith("req_")
 
