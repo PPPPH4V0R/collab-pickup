@@ -1,10 +1,10 @@
 # Interface layer: each route only translates HTTP <-> service call.
 # No business rule lives here. The table below is the one place where
 # an error code becomes an HTTP status.
-from fastapi import APIRouter, Depends, Header, Path
+from fastapi import APIRouter, Depends, Header, Path, Query
 from fastapi.responses import JSONResponse
 from app import schemas
-from app.auth import User, current_user, require_role
+from app.auth import User, current_user, optional_user, require_role
 from app.service import error_body
 
 router = APIRouter()
@@ -36,6 +36,7 @@ STATUS = {
     "GIFT_ID_TAKEN": 409,
     "COMBO_GIFT_AMBIGUOUS": 422,
     "INVALID_CHOICE": 422,
+    "ITEM_HIDDEN": 422,
     "ORDER_RULE_VIOLATION": 422,
     "ORDER_RULE_NOT_FOUND": 404,
 }
@@ -71,10 +72,14 @@ def register(body: schemas.RegisterRequest):
 
 
 @router.get("/menu", response_model=schemas.MenuResponse, tags=["menu"])
-def get_menu():
+def get_menu(includeHidden: bool = Query(default=False, description=(
+                 "Staff only: also list hidden items. For anyone else it is ignored and "
+                 "the menu is the public one.")),
+             user: User | None = Depends(optional_user)):
     """Items and combos with live availability and whether each combo
-    still comes with its bonus gift."""
-    return service.get_menu()
+    still comes with its bonus gift. Hidden items are left out."""
+    staff = user is not None and user.role == "staff"
+    return service.get_menu(include_hidden=includeHidden and staff)
 
 
 # ---------- customers ----------
@@ -162,11 +167,42 @@ def add_batch(body: schemas.BatchRequest,
 def add_menu_item(body: schemas.NewItemRequest, user: User = Depends(require_role("staff"))):
     """Add a single item or a combo to the menu. A new limited item has no
     batches yet, so it shows as sold out until a batch is added."""
+    return service.add_menu_item(body.id, body.name, body.kind, body.price, body.limited,
+                                 body.perOrderLimit, *_item_parts(body))
+
+
+def _item_parts(body):
     components = [c.model_dump() for c in body.components] if body.components else None
     gifts = [g.model_dump() for g in body.gifts] if body.gifts is not None else None
-    return service.add_menu_item(body.id, body.name, body.kind, body.price, body.limited,
-                                 body.perOrderLimit, components, body.bonusGifts, body.category,
-                                 body.clearWaitlistOnRestock, gifts)
+    slots = [s.model_dump() for s in body.slots] if body.slots else None
+    return (components, body.bonusGifts, body.category, body.clearWaitlistOnRestock,
+            gifts, slots)
+
+
+@router.patch("/items/{item_id}", response_model=schemas.ItemPatchResponse,
+              responses=errors(400, 401, 403, 404), tags=["staff"])
+def set_item_hidden(body: schemas.ItemPatchRequest,
+                    item_id: str = Path(pattern=schemas.ID_PATTERN),
+                    user: User = Depends(require_role("staff"))):
+    """Hide an item from the menu, or show it again. A hidden item cannot be
+    ordered on its own; the combos that contain it keep selling (they are
+    listed in usedByCombos, so they can be hidden or edited too). Orders
+    already placed are not affected."""
+    return service.set_item_hidden(item_id, body.hidden)
+
+
+@router.post("/items/{item_id}/replace", status_code=201, response_model=schemas.MenuItem,
+             responses=errors(400, 401, 403, 404, 409, 422), tags=["staff"])
+def replace_combo(body: schemas.NewItemRequest,
+                  item_id: str = Path(pattern=schemas.ID_PATTERN),
+                  user: User = Depends(require_role("staff"))):
+    """Edit a combo: add the combo in the body (a new id) and hide this one,
+    in one transaction. This one must be a combo on the menu (else 404,
+    NOT_A_COMBO or ITEM_HIDDEN); the new id must be free (else 409). Orders
+    placed before keep this combo; gifts are shared by gift, so nobody
+    waiting for one loses their place."""
+    return service.replace_combo(item_id, body.id, body.name, body.kind, body.price,
+                                 body.limited, body.perOrderLimit, *_item_parts(body))
 
 
 @router.get("/order-rules", response_model=schemas.OrderRuleListResponse,

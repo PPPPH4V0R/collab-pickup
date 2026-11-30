@@ -72,12 +72,11 @@ class PostgresUnitOfWork(UnitOfWork):
     # ---------- menu ----------
 
     def load_items(self):
-        """Every menu entry, with each combo's components. Returns {id: Item}."""
+        """Every menu entry, hidden ones too, with each combo's components.
+        Returns {id: Item}."""
         items = {}
-        for r in self._run("SELECT id, name, kind, price, limited, per_order_limit, category"
-                           " FROM items ORDER BY kind DESC, id").mappings():
-            items[r["id"]] = Item(r["id"], r["name"], r["kind"], r["price"],
-                                  r["limited"], r["per_order_limit"], category=r["category"])
+        for r in self._run(f"SELECT {ITEM_COLUMNS} FROM items ORDER BY kind DESC, id").mappings():
+            items[r["id"]] = _item(r)
         for r in self._run("SELECT combo_id, item_id, qty, slot FROM combo_components"
                            " ORDER BY combo_id, item_id").mappings():
             combo = items[r["combo_id"]]
@@ -90,6 +89,17 @@ class PostgresUnitOfWork(UnitOfWork):
         for r in self._run("SELECT combo_id, gift_id, qty FROM combo_gifts").mappings():
             items[r["combo_id"]].gifts[r["gift_id"]] = r["qty"]
         return items
+
+    def lock_item(self, item_id):
+        row = self._run(f"SELECT {ITEM_COLUMNS} FROM items WHERE id = :id FOR UPDATE",
+                        {"id": item_id}).mappings().first()
+        return _item(row) if row else None
+
+    def set_item_hidden(self, item_id, hidden):
+        self._run("UPDATE items SET hidden = :h WHERE id = :id", {"h": hidden, "id": item_id})
+
+    def item_names(self):
+        return dict(self._run("SELECT id, name FROM items").all())
 
     def load_released_batches(self, item_ids, lock):
         """Batches of these items that are already on sale, earliest first.
@@ -170,9 +180,15 @@ class PostgresUnitOfWork(UnitOfWork):
              "category": item.category}).rowcount
         if inserted == 0:
             return False
+        slot_of = {allowed[0]: slot for slot, allowed in item.choices.items()}
         for part_id, qty in item.components.items():
-            self._run("INSERT INTO combo_components (combo_id, item_id, qty)"
-                      " VALUES (:c, :i, :q)", {"c": item.id, "i": part_id, "q": qty})
+            self._run("INSERT INTO combo_components (combo_id, item_id, qty, slot)"
+                      " VALUES (:c, :i, :q, :s)",
+                      {"c": item.id, "i": part_id, "q": qty, "s": slot_of.get(part_id)})
+        for slot, allowed in item.choices.items():
+            for option in allowed[1:]:                 # the default is the component row
+                self._run("INSERT INTO combo_options (combo_id, slot, item_id)"
+                          " VALUES (:c, :s, :i)", {"c": item.id, "s": slot, "i": option})
         if own_gift is not None and not self.add_gift(own_gift):
             raise DuplicateGift()                     # rolls the item back too
         for gift_id, qty in item.gifts.items():
@@ -423,6 +439,14 @@ class PostgresUnitOfWork(UnitOfWork):
              "code": outcome["code"], "v": json.dumps(outcome["value"])}).rowcount
         if inserted == 0:
             raise DuplicateRequest()
+
+
+ITEM_COLUMNS = "id, name, kind, price, limited, per_order_limit, category, hidden"
+
+
+def _item(row):
+    return Item(row["id"], row["name"], row["kind"], row["price"], row["limited"],
+                row["per_order_limit"], category=row["category"], hidden=row["hidden"])
 
 
 def _bonus(row):

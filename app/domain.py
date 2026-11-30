@@ -159,6 +159,11 @@ class OrderRuleNotFound(DomainError):
     message = "No such order rule."
 
 
+class ItemHidden(DomainError):
+    code = "ITEM_HIDDEN"
+    message = "This item is hidden from the menu and cannot be ordered or edited."
+
+
 class InvalidChoice(DomainError):
     code = "INVALID_CHOICE"
     message = "A choice on an order line is not offered for that item (see details)."
@@ -182,7 +187,7 @@ def new_customer(user_id, username, password_hash):
 
 class Item:
     def __init__(self, id, name, kind, price, limited, per_order_limit, components=None,
-                 choices=None, category="other", gifts=None):
+                 choices=None, category="other", gifts=None, hidden=False):
         self.id, self.name, self.kind = id, name, kind
         self.price = Decimal(price)
         self.limited = limited                     # sold only from release batches?
@@ -193,6 +198,10 @@ class Item:
         self.choices = choices or {}
         self.category = category                   # food, drink or other
         self.gifts = gifts or {}                   # combo only: gift_id -> qty per unit
+        # Hidden: off the menu and not sold on its own, but still usable
+        # inside the combos that contain it. Items are hidden, never deleted:
+        # orders, batches and combos refer to them.
+        self.hidden = hidden
 
     @property
     def is_combo(self):
@@ -217,6 +226,14 @@ class Item:
             qty = parts.pop(default)
             parts[pick] = parts.get(pick, 0) + qty
         return parts
+
+    def uses(self, item_id):
+        """How this combo uses an item: "slot" (the default or an option of a
+        slot, so editing the combo's choices can swap it out), "fixed" (a
+        component without a slot), or None."""
+        if any(item_id in allowed for allowed in self.choices.values()):
+            return "slot"
+        return "fixed" if item_id in self.components else None
 
     def options_for(self, part_id):
         """The items that may stand in for this component: its slot's
@@ -441,6 +458,8 @@ def units_needed(wanted, items):
         item = items.get(item_id)
         if item is None:
             raise UnknownItem(itemId=item_id)
+        if item.hidden:                  # inside a combo it is still fine (parts below)
+            raise ItemHidden(itemId=item_id)
         if wait and not item.is_combo:
             raise WaitlistNotAllowed(itemId=item_id)
         for part_id, part_qty in item.parts(choices).items():
@@ -690,21 +709,23 @@ def new_batch(batch_id, item, release_at, quantity):
 
 def new_menu_item(item_id, name, kind, price, limited, per_order_limit,
                   components, bonus_gifts, items, category="other",
-                  clear_waitlist_on_restock=None, gift_links=None, gifts=None):
+                  clear_waitlist_on_restock=None, gift_links=None, gifts=None, slots=None):
     """Staff add a single item or a combo to the menu.
     components: [(item_id, qty)] for a combo; items: the current menu.
     A combo links existing gifts (gift_links: [(gift_id, qty)], gifts: the
     current gifts), or, the older way, gets a gift of its own with
     bonus_gifts in stock (also with 0, so stock can be added later).
+    slots: [(slot, default, options)]: where the customer may choose.
+    A new combo may not use hidden items.
     Returns (Item, the combo's own new Gift or None)."""
     if Decimal(price) <= 0:
         raise InvalidItem(itemId=item_id, reason="The price must be greater than 0.")
 
     if kind == "single":
         if (components or bonus_gifts is not None or clear_waitlist_on_restock is not None
-                or gift_links):
-            raise InvalidItem(itemId=item_id,
-                              reason="A single item has no components and no bonus gifts.")
+                or gift_links or slots):
+            raise InvalidItem(itemId=item_id, reason="A single item has no components, "
+                                                     "choices or bonus gifts.")
         # A new limited item has no batches yet, so it shows as sold out
         # until staff add one.
         return Item(item_id, name, "single", price, bool(limited), per_order_limit,
@@ -726,8 +747,12 @@ def new_menu_item(item_id, name, kind, price, limited, per_order_limit,
             raise InvalidItem(itemId=item_id, component=part_id,
                               reason="Components must be existing single items "
                                      "(a combo cannot contain a combo).")
+        if part.hidden:
+            raise InvalidItem(itemId=item_id, component=part_id,
+                              reason=f"{part.name} is hidden; choose an item on the menu.")
     combo = Item(item_id, name, "combo", price, False, None, dict(components),
                  category=category)
+    combo.choices = _slot_choices(item_id, slots or [], combo.components, items)
     if gift_links is None:
         own = Gift(f"gift-{item_id}", f"{name} gift", bonus_gifts or 0,
                    bool(clear_waitlist_on_restock))
@@ -745,6 +770,59 @@ def new_menu_item(item_id, name, kind, price, limited, per_order_limit,
             raise InvalidItem(itemId=item_id, gift=gift_id, reason="Gifts must already exist.")
     combo.gifts = dict(gift_links)
     return combo, None
+
+
+def _slot_choices(combo_id, slots, components, items):
+    """The combo's choices from slots [(slot, default, options)]: each
+    slot's default is one of its components, and its options are single
+    items on the menu (not hidden). Returns {slot: [default, *others]}."""
+    choices, defaults = {}, set()
+    for slot, default, options in slots:
+        if slot in choices:
+            raise InvalidItem(itemId=combo_id, slot=slot,
+                              reason="Each choice needs its own name.")
+        if default not in components or default in defaults:
+            raise InvalidItem(itemId=combo_id, slot=slot,
+                              reason="A choice's default must be one of the combo's items, "
+                                     "and the default of one choice only.")
+        defaults.add(default)
+        others = [o for o in options if o != default]
+        if len(set(others)) != len(others):
+            raise InvalidItem(itemId=combo_id, slot=slot,
+                              reason="Each option may appear only once.")
+        if not others:
+            raise InvalidItem(itemId=combo_id, slot=slot,
+                              reason="A choice needs at least one item besides its default.")
+        for option in others:
+            item = items.get(option)
+            if item is None or item.is_combo:
+                raise InvalidItem(itemId=combo_id, slot=slot, option=option,
+                                  reason="Options must be existing single items.")
+            if item.hidden:
+                raise InvalidItem(itemId=combo_id, slot=slot, option=option,
+                                  reason=f"{item.name} is hidden; choose an item on the menu.")
+        choices[slot] = [default, *others]
+    return choices
+
+
+# ---------- hiding items and editing combos ----------
+
+def combos_using(item_id, items):
+    """The combos on the menu (not hidden) that contain this item, as a
+    component or as a choice: [(combo, "slot" | "fixed")]."""
+    used = [(c, c.uses(item_id)) for c in items.values() if c.is_combo and not c.hidden]
+    return [(c, how) for c, how in used if how]
+
+
+def check_replaceable(old, new_kind):
+    """Editing a combo makes a new combo and hides the old one. The old one
+    must be a combo still on the menu, and the new one a combo too."""
+    if not old.is_combo:
+        raise NotACombo(itemId=old.id)
+    if old.hidden:
+        raise ItemHidden(itemId=old.id)
+    if new_kind != "combo":
+        raise InvalidItem(itemId=old.id, reason="An edited combo must stay a combo.")
 
 
 def check_takes_bonus_gifts(item):

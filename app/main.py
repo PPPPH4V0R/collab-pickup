@@ -54,6 +54,7 @@ Every error has the shape `{"error": {"code", "message", "details"}}`.
 | `ORDER_RULE_VIOLATION` | 422 | The order breaks a shop rule, e.g. "Each order needs at least 1 drink." | No, not with the same key | Add what the message asks for and use a NEW key |
 | `ORDER_RULE_NOT_FOUND` | 404 | Staff: no such active order rule | No | Refresh the list of rules |
 | `INVALID_CHOICE` | 422 | An order line chooses an item that its combo does not offer in that slot | No | Pick one of the slot's options from the menu and use a NEW key |
+| `ITEM_HIDDEN` | 422 | The item is hidden from the menu: it cannot be ordered on its own (inside a combo it still can), and a hidden combo cannot be ordered or edited | No: new key | Refresh the menu |
 | `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |
 | `GIFT_NOT_FOUND` | 404 | Staff: no such bonus gift | No | Check the gift id |
 | `GIFT_ID_TAKEN` | 409 | Staff: a gift with this id already exists | No | Choose another id |

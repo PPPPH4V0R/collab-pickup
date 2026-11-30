@@ -1,13 +1,16 @@
 Contract compatibility: Milestone (f255bfe) -> current openapi.json
-  operations: 12 then, 23 now
+  operations: 12 then, 25 now
 
 Breaking changes: 0
   none
 
-Added (backward-compatible): 46
+Added (backward-compatible): 60
+  + GET /menu: parameter query 'includeHidden' (optional)
   + operation GET /gifts
   + operation POST /gifts
   + operation POST /gifts/{gift_id}/stock
+  + operation PATCH /items/{item_id}
+  + operation POST /items/{item_id}/replace
   + operation GET /order-rules
   + operation POST /order-rules
   + operation DELETE /order-rules/{rule_id}
@@ -21,18 +24,23 @@ Added (backward-compatible): 46
   + BonusResult.giftId (optional)
   + BonusResult.giftName (optional)
   + BonusResult.waiting (optional)
+  + ComboComponent.name (optional)
   + MenuItem.category (optional)
   + MenuItem.choices (optional)
   + MenuItem.gifts (optional)
+  + MenuItem.hidden (optional)
   + MenuItem.nextBonusGifts (optional)
   + MenuItem.nextRelease (optional)
   + MenuResponse.readyIfOrderedNow (required)
   + NewItemRequest.category (optional)
   + NewItemRequest.clearWaitlistOnRestock (optional)
   + NewItemRequest.gifts (optional)
+  + NewItemRequest.slots (optional)
   + OrderLineIn.choices (optional)
   + OrderLineIn.waitForGift (optional)
+  + OrderLineOut.choiceNames (optional)
   + OrderLineOut.choices (optional)
+  + OrderLineOut.name (optional)
   + OrderResponse.readyBy (required)
   + schema AttentionListResponse
   + schema AttentionOrder
@@ -43,12 +51,18 @@ Added (backward-compatible): 46
   + schema GiftListResponse
   + schema GiftOut
   + schema GiftStockResponse
+  + schema HTTPValidationError
+  + schema ItemPatchRequest
+  + schema ItemPatchResponse
   + schema NewGiftRequest
   + schema OrderRuleListResponse
   + schema OrderRuleOut
   + schema OrderRuleRequest
+  + schema SlotIn
   + schema StaffOrder
   + schema StaffOrderListResponse
+  + schema UsedByCombo
+  + schema ValidationError
   + schema WaitlistEntryOut
   + schema WaitlistResponse
 

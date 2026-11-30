@@ -66,7 +66,22 @@ class UnitOfWork(ABC):
 
     @abstractmethod
     def load_items(self):
-        """Every menu entry with its combo components: {item_id: Item}."""
+        """Every menu entry with its combo components, hidden ones too:
+        {item_id: Item}."""
+
+    @abstractmethod
+    def lock_item(self, item_id):
+        """This menu entry (without its parts), its row locked until commit,
+        or None. Hiding an item and editing a combo lock it first, so two of
+        them on one item happen one after the other."""
+
+    @abstractmethod
+    def set_item_hidden(self, item_id, hidden): ...
+
+    @abstractmethod
+    def item_names(self):
+        """{item_id: name} of every item, hidden ones too (old orders and
+        combos may refer to them)."""
 
     @abstractmethod
     def load_released_batches(self, item_ids, lock):
@@ -104,9 +119,10 @@ class UnitOfWork(ABC):
 
     @abstractmethod
     def add_item(self, item, own_gift):
-        """Insert a menu item, its combo components, its links to gifts and
-        (for a combo given a gift of its own) that gift. Returns False (and
-        inserts nothing) if the id is already taken, also concurrently."""
+        """Insert a menu item, its combo components and choices, its links
+        to gifts and (for a combo given a gift of its own) that gift. Returns
+        False (and inserts nothing) if the id is already taken, also
+        concurrently."""
 
     @abstractmethod
     def add_bonus_release(self, release):

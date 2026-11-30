@@ -62,7 +62,8 @@ class OrderService:
 
     # ---------- queries ----------
 
-    def get_menu(self):
+    def get_menu(self, include_hidden=False):
+        """The menu. Hidden items are left out, unless include_hidden (staff)."""
         with self.repo.unit_of_work() as uow:
             items = uow.load_items()
             batches = uow.load_released_batches(items.keys(), lock=False)
@@ -72,13 +73,13 @@ class OrderService:
             lines = uow.waitlist_lengths(gifts)
         return {"items": [self._menu_entry(item, items, batches, gifts, upcoming, gift_releases,
                                            lines)
-                          for item in items.values()],
+                          for item in items.values() if include_hidden or not item.hidden],
                 "readyIfOrderedNow": _iso(domain.ready_estimate(datetime.now(timezone.utc)))}
 
     def list_orders(self, user_id):
         with self.repo.unit_of_work() as uow:
             orders = uow.list_orders(user_id)
-            ahead, names = _places_in_line(uow, orders), _gift_names(uow)
+            ahead, names = _places_in_line(uow, orders), _Names(uow)
         return {"orders": [self._order_dto(o, ahead, names) for o in orders]}
 
     def get_order(self, user_id, order_id):
@@ -88,7 +89,7 @@ class OrderService:
                 # Someone else's order looks exactly like a missing one, so the
                 # caller learns nothing about which order ids exist.
                 raise domain.OrderNotFound(orderId=order_id)
-            ahead, names = _places_in_line(uow, [order]), _gift_names(uow)
+            ahead, names = _places_in_line(uow, [order]), _Names(uow)
         return self._order_dto(order, ahead, names)
 
     # ---------- placing an order ----------
@@ -140,7 +141,7 @@ class OrderService:
         # all). No network call here: the worker charges later.
         uow.add_outbox(domain.charge_for(order, correlation_id.get()))
         return Outcome(True, self._order_dto(order, _places_in_line(uow, [order]),
-                                             _gift_names(uow)))
+                                             _Names(uow)))
 
     def _idempotent(self, user_id, key, request_hash, attempt):
         seen = self._find_outcome(user_id, key)          # fast path: seen this key before?
@@ -177,7 +178,7 @@ class OrderService:
             order = uow.get_order(order_id, user_id, lock=True)
             if order is None:
                 raise domain.OrderNotFound(orderId=order_id)
-            names = _gift_names(uow)
+            names = _Names(uow)
             if order.cancel():
                 return_stock(uow, order)
                 if order.owes_refund:            # it was paid: pay the money back
@@ -195,7 +196,7 @@ class OrderService:
         with self.repo.unit_of_work() as uow:
             waiting = uow.list_waiting(user_id)
             ahead = uow.waiting_ahead([b.id for b, _ in waiting])
-            names = _gift_names(uow)
+            names = _Names(uow)
         return {"entries": [_waitlist_dto(b, placed_at, ahead, names)
                             for b, placed_at in waiting]}
 
@@ -209,7 +210,7 @@ class OrderService:
             bonus, placed_at = found
             bonus.leave()
             uow.save_bonuses([bonus])
-            names = _gift_names(uow)
+            names = _Names(uow)
         log("gift_waitlist.left", user_id=user_id, entry_id=entry_id)
         return _waitlist_dto(bonus, placed_at, {}, names)
 
@@ -228,25 +229,73 @@ class OrderService:
 
     def add_menu_item(self, item_id, name, kind, price, limited, per_order_limit,
                       components, bonus_gifts, category="other", clear_waitlist_on_restock=None,
-                      gift_links=None):
+                      gift_links=None, slots=None):
         """components: [{"itemId", "qty"}] or None; gift_links: [{"giftId", "qty"}] or
-        None (then the combo gets a gift of its own). Returns the new menu entry."""
+        None (then the combo gets a gift of its own); slots: [{"slot", "default",
+        "options"}] or None. Returns the new menu entry."""
+        with self.repo.unit_of_work() as uow:
+            self._add_item(uow, item_id, name, kind, price, limited, per_order_limit,
+                           components, bonus_gifts, category, clear_waitlist_on_restock,
+                           gift_links, slots)
+            return self._menu_entry_now(uow, item_id)
+
+    def _add_item(self, uow, item_id, name, kind, price, limited, per_order_limit,
+                  components, bonus_gifts, category, clear_waitlist_on_restock,
+                  gift_links, slots):
         parts = [(c["itemId"], c["qty"]) for c in components or []]
         links = None if gift_links is None else [(g["giftId"], g["qty"]) for g in gift_links]
+        choices = [(s["slot"], s["default"], s["options"]) for s in slots or []]
+        items = uow.load_items()
+        gifts = {g.id: g for g in uow.list_gifts()}
+        item, own_gift = domain.new_menu_item(item_id, name, kind, price, limited,
+                                              per_order_limit, parts, bonus_gifts, items,
+                                              category, clear_waitlist_on_restock,
+                                              links, gifts, choices)
+        try:
+            added = uow.add_item(item, own_gift)    # item, parts, gifts: one transaction
+        except DuplicateGift:
+            raise domain.GiftIdTaken(giftId=own_gift.id)
+        if not added:
+            raise domain.ItemIdTaken(itemId=item_id)
+
+    # ---------- hiding items and editing combos (staff) ----------
+
+    def set_item_hidden(self, item_id, hidden):
+        """Hide an item from the menu, or show it again. Orders already
+        placed keep it; combos that contain it keep selling. Returns the
+        entry and the combos on the menu that use it, so staff can decide
+        what to do with them."""
         with self.repo.unit_of_work() as uow:
+            if uow.lock_item(item_id) is None:
+                raise domain.ItemNotFound(itemId=item_id)
+            uow.set_item_hidden(item_id, hidden)
             items = uow.load_items()
-            gifts = {g.id: g for g in uow.list_gifts()}
-            item, own_gift = domain.new_menu_item(item_id, name, kind, price, limited,
-                                                  per_order_limit, parts, bonus_gifts, items,
-                                                  category, clear_waitlist_on_restock,
-                                                  links, gifts)
-            try:
-                added = uow.add_item(item, own_gift)    # item, parts, gifts: one transaction
-            except DuplicateGift:
-                raise domain.GiftIdTaken(giftId=own_gift.id)
-            if not added:
-                raise domain.ItemIdTaken(itemId=item_id)
-            return self._menu_entry_now(uow, item_id)
+            used = domain.combos_using(item_id, items)
+            entry = self._menu_entry_now(uow, item_id)
+        log("item.hidden" if hidden else "item.shown", item_id=item_id)
+        return {**entry, "usedByCombos": [{"comboId": c.id, "name": c.name, "usedAs": how}
+                                          for c, how in used]}
+
+    def replace_combo(self, old_id, new_id, name, kind, price, limited, per_order_limit,
+                      components, bonus_gifts, category="other",
+                      clear_waitlist_on_restock=None, gift_links=None, slots=None):
+        """Edit a combo: in one transaction, add the new combo and hide the
+        old one. If adding fails, nothing changes (the old one stays on the
+        menu). Orders placed before keep pointing at the old combo. Gifts are
+        linked by gift, so a new combo with the same gift shares its stock
+        and its waitlist: nobody waiting loses their place."""
+        with self.repo.unit_of_work() as uow:
+            old = uow.lock_item(old_id)               # one edit of a combo at a time
+            if old is None:
+                raise domain.ItemNotFound(itemId=old_id)
+            domain.check_replaceable(old, kind)
+            self._add_item(uow, new_id, name, kind, price, limited, per_order_limit,
+                           components, bonus_gifts, category, clear_waitlist_on_restock,
+                           gift_links, slots)
+            uow.set_item_hidden(old_id, True)
+            entry = self._menu_entry_now(uow, new_id)
+        log("combo.replaced", old_id=old_id, new_id=new_id)
+        return entry
 
     def add_bonus_gifts(self, item_id, quantity, release_at=None):
         """The older way to add gifts, through a combo: stock for the combo's
@@ -330,7 +379,7 @@ class OrderService:
         """The staff queue: paid orders not picked up yet, oldest first."""
         with self.repo.unit_of_work() as uow:
             active = uow.orders_in_progress()
-            names = _gift_names(uow)
+            names = _Names(uow)
         return {"orders": [self._staff_order_dto(o, username, names) for o, username in active]}
 
     def advance_order(self, order_id):
@@ -345,7 +394,7 @@ class OrderService:
                 order.bonuses = uow.lock_order_bonuses(order.id)
                 uow.save_bonuses(domain.leave_gift_waitlist(order))
             uow.save_order(order)
-            username, names = uow.username_of(order.user_id), _gift_names(uow)
+            username, names = uow.username_of(order.user_id), _Names(uow)
         log("order.advanced", order_id=order_id, status=order.status)
         return self._staff_order_dto(order, username, names)
 
@@ -385,10 +434,14 @@ class OrderService:
         entry = {"id": item.id, "name": item.name, "kind": item.kind, "category": item.category,
                  "price": _money(item.price), "perOrderLimit": item.per_order_limit,
                  "available": domain.available(item, items, batches),
-                 "nextRelease": _iso(next_batch) if next_batch else None}
+                 "nextRelease": _iso(next_batch) if next_batch else None,
+                 "hidden": item.hidden}
         if item.is_combo:
-            entry["components"] = [{"itemId": i, "qty": q} for i, q in item.components.items()]
-            entry["choices"] = [{"slot": slot, "default": allowed[0], "options": allowed}
+            # Names too: a part may be hidden, and then not on the public menu.
+            entry["components"] = [{"itemId": i, "name": items[i].name, "qty": q}
+                                   for i, q in item.components.items()]
+            entry["choices"] = [{"slot": slot, "default": allowed[0], "options": allowed,
+                                 "optionNames": [items[i].name for i in allowed]}
                                 for slot, allowed in item.choices.items()]
             # Kept from the first contract: how many more units come with all
             # their gifts, and whether the next one does.
@@ -407,7 +460,7 @@ class OrderService:
 
     def _order_dto(self, order, ahead, names):
         """ahead: {bonus id: rows waiting ahead of it} for its waiting rows;
-        names: {gift id: gift name}."""
+        names: the names of gifts and items."""
         return {
             "orderId": order.id,
             "status": order.status,
@@ -416,12 +469,15 @@ class OrderService:
             "paymentDueBy": _iso(order.payment_due_by),
             "readyBy": _iso(order.ready_estimate),
             "createdAt": _iso(order.created_at),
-            "lines": [{"itemId": l.item_id, "qty": l.qty, "unitPrice": _money(l.unit_price),
-                       "choices": l.choices} for l in order.lines],
+            "lines": [{"itemId": l.item_id, "name": names.items.get(l.item_id, l.item_id),
+                       "qty": l.qty, "unitPrice": _money(l.unit_price), "choices": l.choices,
+                       "choiceNames": {slot: names.items.get(i, i)
+                                       for slot, i in l.choices.items()} if l.choices else None}
+                      for l in order.lines],
             "claimedUnits": [{"itemId": c.item_id, "batchId": c.batch_id, "qty": c.qty}
                              for c in order.claims],
             "bonus": [{"comboId": b.combo_id, "giftId": b.gift_id,
-                       "giftName": names.get(b.gift_id, b.gift_id),
+                       "giftName": names.gifts.get(b.gift_id, b.gift_id),
                        "included": b.included, "waiting": b.waiting,
                        "ahead": ahead.get(b.id) if b.waiting else None,
                        "message": "Bonus gift included." if b.included
@@ -477,8 +533,13 @@ def restock(uow, gift_id, count):
     return given, cleared
 
 
-def _gift_names(uow):
-    return {g.id: g.name for g in uow.list_gifts()}
+class _Names:
+    """The names an order or waitlist entry shows: of gifts and of items
+    (hidden ones too, so an old order still reads well)."""
+    def __init__(self, uow):
+        self.gifts = {g.id: g.name for g in uow.list_gifts()}
+        self.items = uow.item_names()
+
 
 
 def _places_in_line(uow, orders):
@@ -488,7 +549,7 @@ def _places_in_line(uow, orders):
 
 def _waitlist_dto(bonus, placed_at, ahead, names):
     return {"entryId": str(bonus.id), "orderId": bonus.order_id, "comboId": bonus.combo_id,
-            "giftId": bonus.gift_id, "giftName": names.get(bonus.gift_id, bonus.gift_id),
+            "giftId": bonus.gift_id, "giftName": names.gifts.get(bonus.gift_id, bonus.gift_id),
             "waiting": bonus.waiting, "included": bonus.included,
             "ahead": ahead.get(bonus.id) if bonus.waiting else None, "since": _iso(placed_at)}
 

@@ -80,6 +80,18 @@ def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bear
     return User(claims["sub"], claims["role"])
 
 
+def optional_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+    """For public routes that show staff a little more: the user of a valid
+    token, else None (a missing or bad token is simply the public view)."""
+    if credentials is None:
+        return None
+    try:
+        claims = verify(credentials.credentials)
+    except jwt.InvalidTokenError:
+        return None
+    return User(claims["sub"], claims["role"])
+
+
 def require_role(role):
     def check(user: User = Depends(current_user)):
         if user.role != role:

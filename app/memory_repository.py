@@ -72,6 +72,15 @@ class MemoryUnitOfWork(UnitOfWork):
     def load_items(self):
         return copy.deepcopy(self.data["items"])
 
+    def lock_item(self, item_id):
+        return copy.deepcopy(self.data["items"].get(item_id))
+
+    def set_item_hidden(self, item_id, hidden):
+        self.data["items"][item_id].hidden = hidden
+
+    def item_names(self):
+        return {i.id: i.name for i in self.data["items"].values()}
+
     def load_released_batches(self, item_ids, lock):
         now = datetime.now(timezone.utc)
         wanted = set(item_ids)

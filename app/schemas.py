@@ -53,6 +53,8 @@ class TokenResponse(BaseModel):
 
 class ComboComponent(BaseModel):
     itemId: str
+    name: str | None = Field(default=None, description=(
+        "The item's name (it may be hidden, and then not on the menu itself)."))
     qty: int
 
 
@@ -61,6 +63,8 @@ class ComboChoice(BaseModel):
     default: str = Field(description="Used when an order line does not choose.",
                          examples=["drink-blue-soda"])
     options: list[str] = Field(description="The items allowed in this slot, the default first.")
+    optionNames: list[str] | None = Field(default=None, description=(
+        "The names of the options, in the same order."))
 
 
 class ComboGiftOut(BaseModel):
@@ -94,6 +98,9 @@ class MenuItem(BaseModel):
         "A combo: how many bonus gifts its next release adds."))
     gifts: list[ComboGiftOut] | None = Field(default=None, description=(
         "A combo: the bonus gifts each unit comes with."))
+    hidden: bool | None = Field(default=None, description=(
+        "Hidden from the menu: not sold on its own (a combo containing it still is). Only "
+        "staff see hidden entries, with GET /menu?includeHidden=true."))
 
 
 class MenuResponse(BaseModel):
@@ -125,9 +132,13 @@ class PlaceOrderRequest(BaseModel):
 
 class OrderLineOut(BaseModel):
     itemId: str
+    name: str | None = Field(default=None, description=(
+        "The item's name, also once it is hidden from the menu."))
     qty: int
     unitPrice: str
     choices: dict[str, str] | None = Field(default=None, description="As ordered; null = defaults.")
+    choiceNames: dict[str, str] | None = Field(default=None, description=(
+        "The names of the chosen items, by slot."))
 
 
 class ClaimedUnit(BaseModel):
@@ -197,6 +208,18 @@ class GiftLinkIn(BaseModel):
     qty: int = Field(ge=1, le=20)
 
 
+class SlotIn(BaseModel):
+    slot: str = Field(pattern=ID_PATTERN, examples=["drink"])
+    default: str = Field(pattern=ID_PATTERN, description=(
+        "One of the combo's components: used when an order line does not choose."),
+        examples=["drink-blue-soda"])
+    options: list[Annotated[str, Field(pattern=ID_PATTERN)]] = Field(
+        min_length=1, max_length=20, description=(
+            "The single items the customer may choose instead (the default may be listed "
+            "too). Items on the menu only, not hidden ones."),
+        examples=[["drink-lemonade"]])
+
+
 class NewItemRequest(BaseModel):
     """A single item: limited and perOrderLimit may be set; components and
     bonusGifts must be left out. A combo: components (at least one existing
@@ -218,6 +241,26 @@ class NewItemRequest(BaseModel):
     gifts: list[GiftLinkIn] | None = Field(default=None, max_length=10, description=(
         "A combo: the existing gifts each unit comes with. Leave it out for a gift of the "
         "combo's own (bonusGifts in stock); give it to share gifts between combos."))
+    slots: list[SlotIn] | None = Field(default=None, max_length=10, description=(
+        "A combo: where the customer may choose an item instead of a component, e.g. the "
+        "drink. Leave it out for a combo without choices."))
+
+
+class ItemPatchRequest(BaseModel):
+    hidden: bool = Field(description="true = hide from the menu; false = show again.")
+
+
+class UsedByCombo(BaseModel):
+    comboId: str
+    name: str
+    usedAs: Literal["slot", "fixed"] = Field(description=(
+        "slot: the default or an option of a choice, so editing the combo can swap it "
+        "out; fixed: a component without a choice."))
+
+
+class ItemPatchResponse(MenuItem):
+    """The entry after the change, and the combos on the menu that contain it."""
+    usedByCombos: list[UsedByCombo]
 
 
 class BonusGiftsRequest(BaseModel):

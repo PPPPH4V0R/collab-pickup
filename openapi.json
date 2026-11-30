@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Collab Pickup API",
-    "description": "\nPickup ordering for limited collab items, combos and bonus gifts.\n\nEvery error has the shape `{\"error\": {\"code\", \"message\", \"details\"}}`.\n\n| Code | Status | Meaning | Retry? | What the client should do |\n|---|---|---|---|---|\n| `VALIDATION_ERROR` | 400 | The request does not match the schema (bad JSON, missing field or header, qty out of range) | No | Fix the request |\n| `UNAUTHENTICATED` | 401 | No bearer token | After login | Log in, then send it with the token |\n| `INVALID_TOKEN` | 401 | Token forged, tampered, expired, or for another audience | After login | Log in again for a new token |\n| `INVALID_CREDENTIALS` | 401 | Wrong username or password | No | Ask the user again |\n| `FORBIDDEN` | 403 | Your role may not do this | No | Use an account with the right role |\n| `ORDER_NOT_FOUND` | 404 | No such order among yours | No | Check the order id |\n| `ITEM_NOT_FOUND` | 404 | No such item | No | Check the item id |\n| `HTTP_ERROR` | 404/405 | Unknown URL or wrong method | No | Check the URL and method |\n| `SOLD_OUT` | 409 | Not enough units on sale now | No, not with the same key (it replays SOLD_OUT) | Order later with a NEW Idempotency-Key, e.g. when a batch opens |\n| `ORDER_NOT_CANCELLABLE` | 409 | The order is being prepared or has already ended | No | Nothing to do |\n| `WAITLIST_ENTRY_NOT_FOUND` | 404 | No such gift waitlist entry among yours | No | Check the entry id |\n| `WAITLIST_NOT_ALLOWED` | 422 | `waitForGift` on a line that is not a combo | No | Remove it and use a NEW key |\n| `ORDER_NOT_ADVANCEABLE` | 409 | Staff: the order has no next pickup step (not paid, or already picked up) | No | Refresh the order queue |\n| `INVALID_TRANSITION` | 409 | The order or waitlist entry changed state at the same moment, so this change no longer applies | No | Read it again; the new state shows what happened |\n| `USERNAME_TAKEN` | 409 | Someone already registered this username | No | Register with another username |\n| `ITEM_ID_TAKEN` | 409 | A menu item with this id already exists | No | Choose another id |\n| `PER_ORDER_LIMIT` | 422 | More units of an item than one order may take | No | Lower the quantity and use a NEW key |\n| `UNKNOWN_ITEM` | 422 | An order line names an item not on the menu | No | Fix the line and use a NEW key |\n| `IDEMPOTENCY_KEY_REUSED` | 422 | This key was already used with a different request | No | Use a NEW key for a new request |\n| `BATCH_NOT_ALLOWED` | 422 | Batches only exist for limited single items | No | Pick a limited single item |\n| `INVALID_ITEM` | 422 | The new item breaks a menu rule; `details.reason` says which | No | Fix the item as the reason says |\n| `ORDER_RULE_VIOLATION` | 422 | The order breaks a shop rule, e.g. \"Each order needs at least 1 drink.\" | No, not with the same key | Add what the message asks for and use a NEW key |\n| `ORDER_RULE_NOT_FOUND` | 404 | Staff: no such active order rule | No | Refresh the list of rules |\n| `INVALID_CHOICE` | 422 | An order line chooses an item that its combo does not offer in that slot | No | Pick one of the slot's options from the menu and use a NEW key |\n| `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |\n| `GIFT_NOT_FOUND` | 404 | Staff: no such bonus gift | No | Check the gift id |\n| `GIFT_ID_TAKEN` | 409 | Staff: a gift with this id already exists | No | Choose another id |\n| `COMBO_GIFT_AMBIGUOUS` | 422 | Staff: adding gifts through a combo needs a combo with exactly one gift | No | Add stock to the gift itself: `POST /gifts/{id}/stock` |\n| `INTERNAL_ERROR` | 500 | Unexpected failure on our side | Yes, with the SAME Idempotency-Key | Retry later: an order is saved together with its key, so the retry either replays it or places it once |\n\n`POST /orders` needs an `Idempotency-Key`. Resending the same key with the same body\nreturns the original answer with the header `Idempotency-Replayed: true`.\nGET requests and `POST /orders/{id}/cancel` can always be retried safely.\n\nA new order is `PENDING_PAYMENT`; payment happens in the background, and the order then\nbecomes `PAID`, `FAILED` (declined) or `EXPIRED` (unpaid after `paymentDueBy`). A cancelled\norder is `CANCELLED`; if it had been paid it becomes `REFUNDED` once the money is back.\nStaff then move a paid order through `PREPARING`, `READY` and `PICKED_UP`, one step at a\ntime; from `PREPARING` on it can no longer be cancelled.\n\nEvery response carries an `X-Request-ID` header. Send your own (letters, digits, `-`, `_`,\nat most 64) to find your request in our logs; otherwise one is made for you.\n",
+    "description": "\nPickup ordering for limited collab items, combos and bonus gifts.\n\nEvery error has the shape `{\"error\": {\"code\", \"message\", \"details\"}}`.\n\n| Code | Status | Meaning | Retry? | What the client should do |\n|---|---|---|---|---|\n| `VALIDATION_ERROR` | 400 | The request does not match the schema (bad JSON, missing field or header, qty out of range) | No | Fix the request |\n| `UNAUTHENTICATED` | 401 | No bearer token | After login | Log in, then send it with the token |\n| `INVALID_TOKEN` | 401 | Token forged, tampered, expired, or for another audience | After login | Log in again for a new token |\n| `INVALID_CREDENTIALS` | 401 | Wrong username or password | No | Ask the user again |\n| `FORBIDDEN` | 403 | Your role may not do this | No | Use an account with the right role |\n| `ORDER_NOT_FOUND` | 404 | No such order among yours | No | Check the order id |\n| `ITEM_NOT_FOUND` | 404 | No such item | No | Check the item id |\n| `HTTP_ERROR` | 404/405 | Unknown URL or wrong method | No | Check the URL and method |\n| `SOLD_OUT` | 409 | Not enough units on sale now | No, not with the same key (it replays SOLD_OUT) | Order later with a NEW Idempotency-Key, e.g. when a batch opens |\n| `ORDER_NOT_CANCELLABLE` | 409 | The order is being prepared or has already ended | No | Nothing to do |\n| `WAITLIST_ENTRY_NOT_FOUND` | 404 | No such gift waitlist entry among yours | No | Check the entry id |\n| `WAITLIST_NOT_ALLOWED` | 422 | `waitForGift` on a line that is not a combo | No | Remove it and use a NEW key |\n| `ORDER_NOT_ADVANCEABLE` | 409 | Staff: the order has no next pickup step (not paid, or already picked up) | No | Refresh the order queue |\n| `INVALID_TRANSITION` | 409 | The order or waitlist entry changed state at the same moment, so this change no longer applies | No | Read it again; the new state shows what happened |\n| `USERNAME_TAKEN` | 409 | Someone already registered this username | No | Register with another username |\n| `ITEM_ID_TAKEN` | 409 | A menu item with this id already exists | No | Choose another id |\n| `PER_ORDER_LIMIT` | 422 | More units of an item than one order may take | No | Lower the quantity and use a NEW key |\n| `UNKNOWN_ITEM` | 422 | An order line names an item not on the menu | No | Fix the line and use a NEW key |\n| `IDEMPOTENCY_KEY_REUSED` | 422 | This key was already used with a different request | No | Use a NEW key for a new request |\n| `BATCH_NOT_ALLOWED` | 422 | Batches only exist for limited single items | No | Pick a limited single item |\n| `INVALID_ITEM` | 422 | The new item breaks a menu rule; `details.reason` says which | No | Fix the item as the reason says |\n| `ORDER_RULE_VIOLATION` | 422 | The order breaks a shop rule, e.g. \"Each order needs at least 1 drink.\" | No, not with the same key | Add what the message asks for and use a NEW key |\n| `ORDER_RULE_NOT_FOUND` | 404 | Staff: no such active order rule | No | Refresh the list of rules |\n| `INVALID_CHOICE` | 422 | An order line chooses an item that its combo does not offer in that slot | No | Pick one of the slot's options from the menu and use a NEW key |\n| `ITEM_HIDDEN` | 422 | The item is hidden from the menu: it cannot be ordered on its own (inside a combo it still can), and a hidden combo cannot be ordered or edited | No: new key | Refresh the menu |\n| `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |\n| `GIFT_NOT_FOUND` | 404 | Staff: no such bonus gift | No | Check the gift id |\n| `GIFT_ID_TAKEN` | 409 | Staff: a gift with this id already exists | No | Choose another id |\n| `COMBO_GIFT_AMBIGUOUS` | 422 | Staff: adding gifts through a combo needs a combo with exactly one gift | No | Add stock to the gift itself: `POST /gifts/{id}/stock` |\n| `INTERNAL_ERROR` | 500 | Unexpected failure on our side | Yes, with the SAME Idempotency-Key | Retry later: an order is saved together with its key, so the retry either replays it or places it once |\n\n`POST /orders` needs an `Idempotency-Key`. Resending the same key with the same body\nreturns the original answer with the header `Idempotency-Replayed: true`.\nGET requests and `POST /orders/{id}/cancel` can always be retried safely.\n\nA new order is `PENDING_PAYMENT`; payment happens in the background, and the order then\nbecomes `PAID`, `FAILED` (declined) or `EXPIRED` (unpaid after `paymentDueBy`). A cancelled\norder is `CANCELLED`; if it had been paid it becomes `REFUNDED` once the money is back.\nStaff then move a paid order through `PREPARING`, `READY` and `PICKED_UP`, one step at a\ntime; from `PREPARING` on it can no longer be cancelled.\n\nEvery response carries an `X-Request-ID` header. Send your own (letters, digits, `-`, `_`,\nat most 64) to find your request in our logs; otherwise one is made for you.\n",
     "version": "0.1.0"
   },
   "paths": {
@@ -135,8 +135,27 @@
           "menu"
         ],
         "summary": "Get Menu",
-        "description": "Items and combos with live availability and whether each combo\nstill comes with its bonus gift.",
+        "description": "Items and combos with live availability and whether each combo\nstill comes with its bonus gift. Hidden items are left out.",
         "operationId": "get_menu_menu_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "includeHidden",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Staff only: also list hidden items. For anyone else it is ignored and the menu is the public one.",
+              "default": false,
+              "title": "Includehidden"
+            },
+            "description": "Staff only: also list hidden items. For anyone else it is ignored and the menu is the public one."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -144,6 +163,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MenuResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -832,6 +861,224 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/items/{item_id}": {
+      "patch": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Set Item Hidden",
+        "description": "Hide an item from the menu, or show it again. A hidden item cannot be\nordered on its own; the combos that contain it keep selling (they are\nlisted in usedByCombos, so they can be hidden or edited too). Orders\nalready placed are not affected.",
+        "operationId": "set_item_hidden_items__item_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ItemPatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemPatchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/items/{item_id}/replace": {
+      "post": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Replace Combo",
+        "description": "Edit a combo: add the combo in the body (a new id) and hide this one,\nin one transaction. This one must be a combo on the menu (else 404,\nNOT_A_COMBO or ITEM_HIDDEN); the new id must be free (else 409). Orders\nplaced before keep this combo; gifts are shared by gift, so nobody\nwaiting for one loses their place.",
+        "operationId": "replace_combo_items__item_id__replace_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewItemRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MenuItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/order-rules": {
@@ -1963,6 +2210,18 @@
             "title": "Gifts",
             "description": "A combo: the bonus gifts each unit comes with."
           },
+          "hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hidden",
+            "description": "Hidden from the menu: not sold on its own (a combo containing it still is). Only staff see hidden entries, with GET /menu?includeHidden=true."
+          },
           "toWaitlist": {
             "type": "integer",
             "title": "Towaitlist",
@@ -2111,6 +2370,21 @@
             "type": "array",
             "title": "Options",
             "description": "The items allowed in this slot, the default first."
+          },
+          "optionNames": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optionnames",
+            "description": "The names of the options, in the same order."
           }
         },
         "type": "object",
@@ -2126,6 +2400,18 @@
           "itemId": {
             "type": "string",
             "title": "Itemid"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "The item's name (it may be hidden, and then not on the menu itself)."
           },
           "qty": {
             "type": "integer",
@@ -2421,6 +2707,213 @@
         "title": "GiftStockResponse",
         "description": "The gift after adding stock, and where the stock went now."
       },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ItemPatchRequest": {
+        "properties": {
+          "hidden": {
+            "type": "boolean",
+            "title": "Hidden",
+            "description": "true = hide from the menu; false = show again."
+          }
+        },
+        "type": "object",
+        "required": [
+          "hidden"
+        ],
+        "title": "ItemPatchRequest"
+      },
+      "ItemPatchResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "'single' or 'combo'"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category",
+            "description": "food, drink or other"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price",
+            "examples": [
+              "19.00"
+            ]
+          },
+          "perOrderLimit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Perorderlimit"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available",
+            "description": "Units on sale now; null = unlimited."
+          },
+          "nextRelease": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextrelease",
+            "description": "A single item: when its next batch goes on sale. A combo: when its next bonus gifts are released. Null if nothing is scheduled."
+          },
+          "components": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ComboComponent"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Components"
+          },
+          "choices": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ComboChoice"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choices",
+            "description": "A combo: the slots where the customer may choose an item."
+          },
+          "bonusRemaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bonusremaining"
+          },
+          "bonusAvailable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bonusavailable"
+          },
+          "nextBonusGifts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextbonusgifts",
+            "description": "A combo: how many bonus gifts its next release adds."
+          },
+          "gifts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ComboGiftOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gifts",
+            "description": "A combo: the bonus gifts each unit comes with."
+          },
+          "hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hidden",
+            "description": "Hidden from the menu: not sold on its own (a combo containing it still is). Only staff see hidden entries, with GET /menu?includeHidden=true."
+          },
+          "usedByCombos": {
+            "items": {
+              "$ref": "#/components/schemas/UsedByCombo"
+            },
+            "type": "array",
+            "title": "Usedbycombos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "price",
+          "perOrderLimit",
+          "available",
+          "usedByCombos"
+        ],
+        "title": "ItemPatchResponse",
+        "description": "The entry after the change, and the combos on the menu that contain it."
+      },
       "LoginRequest": {
         "properties": {
           "username": {
@@ -2589,6 +3082,18 @@
             ],
             "title": "Gifts",
             "description": "A combo: the bonus gifts each unit comes with."
+          },
+          "hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hidden",
+            "description": "Hidden from the menu: not sold on its own (a combo containing it still is). Only staff see hidden entries, with GET /menu?includeHidden=true."
           }
         },
         "type": "object",
@@ -2791,6 +3296,22 @@
             ],
             "title": "Gifts",
             "description": "A combo: the existing gifts each unit comes with. Leave it out for a gift of the combo's own (bonusGifts in stock); give it to share gifts between combos."
+          },
+          "slots": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SlotIn"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slots",
+            "description": "A combo: where the customer may choose an item instead of a component, e.g. the drink. Leave it out for a combo without choices."
           }
         },
         "type": "object",
@@ -2869,6 +3390,18 @@
             "type": "string",
             "title": "Itemid"
           },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "The item's name, also once it is hidden from the menu."
+          },
           "qty": {
             "type": "integer",
             "title": "Qty"
@@ -2891,6 +3424,21 @@
             ],
             "title": "Choices",
             "description": "As ordered; null = defaults."
+          },
+          "choiceNames": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choicenames",
+            "description": "The names of the chosen items, by slot."
           }
         },
         "type": "object",
@@ -3111,6 +3659,50 @@
         "title": "RegisterRequest",
         "description": "There is no role field: registration always creates a customer."
       },
+      "SlotIn": {
+        "properties": {
+          "slot": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Slot",
+            "examples": [
+              "drink"
+            ]
+          },
+          "default": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Default",
+            "description": "One of the combo's components: used when an order line does not choose.",
+            "examples": [
+              "drink-blue-soda"
+            ]
+          },
+          "options": {
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Options",
+            "description": "The single items the customer may choose instead (the default may be listed too). Items on the menu only, not hidden ones.",
+            "examples": [
+              [
+                "drink-lemonade"
+              ]
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "slot",
+          "default",
+          "options"
+        ],
+        "title": "SlotIn"
+      },
       "StaffOrder": {
         "properties": {
           "orderId": {
@@ -3241,6 +3833,74 @@
           "expiresIn"
         ],
         "title": "TokenResponse"
+      },
+      "UsedByCombo": {
+        "properties": {
+          "comboId": {
+            "type": "string",
+            "title": "Comboid"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "usedAs": {
+            "type": "string",
+            "enum": [
+              "slot",
+              "fixed"
+            ],
+            "title": "Usedas",
+            "description": "slot: the default or an option of a choice, so editing the combo can swap it out; fixed: a component without a choice."
+          }
+        },
+        "type": "object",
+        "required": [
+          "comboId",
+          "name",
+          "usedAs"
+        ],
+        "title": "UsedByCombo"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
       },
       "WaitlistEntryOut": {
         "properties": {

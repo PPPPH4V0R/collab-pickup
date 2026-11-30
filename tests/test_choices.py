@@ -82,8 +82,8 @@ def test_a_milestone_request_still_orders_the_default_drink(service):
     # The request body exactly as a client written before choices existed sends it.
     out = service.place_order("u-alice", "k1", [{"itemId": "combo-hero-set", "qty": 1}])
     assert out.ok and stock(service) == (9, 10)
-    assert out.value["lines"] == [{"itemId": "combo-hero-set", "qty": 1, "unitPrice": "19.00",
-                                   "choices": None}]
+    assert out.value["lines"] == [{"itemId": "combo-hero-set", "name": "Hero Set", "qty": 1,
+                                   "unitPrice": "19.00", "choices": None, "choiceNames": None}]
     assert [c["itemId"] for c in out.value["claimedUnits"]] == ["burger-hero", "drink-blue-soda"]
 
 
@@ -118,4 +118,5 @@ def test_an_invalid_choice_is_refused_with_its_code(service):
 def test_the_menu_lists_a_combos_choices(service):
     combo = next(i for i in service.get_menu()["items"] if i["id"] == "combo-hero-set")
     assert combo["choices"] == [{"slot": "drink", "default": "drink-blue-soda",
-                                 "options": ["drink-blue-soda", "drink-lemonade"]}]
+                                 "options": ["drink-blue-soda", "drink-lemonade"],
+                                 "optionNames": ["Blue Soda", "Lemonade"]}]
