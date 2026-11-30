@@ -355,7 +355,7 @@ python -m pytest -q
 | `tests/test_domain.py` | every business rule in `domain.py` on plain objects | nothing |
 | `tests/test_service_memory.py` | the use cases on the in-memory repository: order, replay, key reuse, ownership, cancel, registration, new items and combos, bonus gifts | nothing |
 | `tests/test_service.py` | the same use cases on the real database, plus 8 concurrent sign-ups with one username, a new item selling after its first batch, and 20 orders racing 10 gift top-ups (the counts must balance) | PostgreSQL running |
-| `tests/test_api.py` | the HTTP layer with FastAPI's TestClient: 401, 403, 400, the error shape, registration (201, 409, role ignored), new menu items (403, 201, 409, 422, 400) | PostgreSQL for the registration tests only |
+| `tests/test_api.py` | the HTTP layer with FastAPI's TestClient: 401, 403, 400 and the one error shape; registration (201, 409, role ignored); new menu items (403, 201, 409, 422, 400); pages are never cached; staff-only routes (orders needing attention, the pickup queue, order rules) refuse customers; a scheduled gift needs a time zone; waitlist and choice errors (400, 404, 422); an order breaking a rule (422); `X-Request-ID` kept, replaced or made, and saved on the outbox entry | PostgreSQL for the tests that reach it (about half: registration, new items, waitlist, choices, order rules, correlation id) |
 | `tests/test_contract.py` | the committed `openapi.json` equals the contract the code generates | nothing |
 | `tests/test_worker.py` | every branch of the payment worker with a fake provider and a test clock: paid, declined, timeout then asked, retries and backoff then give up, backoff jitter within ×0.5–×1.5 and fixed when the random numbers are injected, expiry, no charge for an expired or cancelled order, an earlier charge found after expiry and refunded, a charge never confirmed in 5 tries found later and refunded (or sent to staff), a decline never looked up, cancel during a charge refunded, refund failing → needs attention, a crashed worker's entry sent after its lease | nothing |
 | `tests/test_worker_postgres.py` | the worker's SQL: two workers never claim the same entry (`SKIP LOCKED`), results commit with the order and the stock, expiry and a failed refund | PostgreSQL running |
@@ -389,7 +389,9 @@ report are expected: random usernames get 401 and Alice gets 403 on the
 staff-only routes; most generated order lines name items that are not on
 the menu (422 `UNKNOWN_ITEM`), because the menu is data, not part of the schema;
 and random order and waitlist ids are not found (404).
-The staff routes were also fuzzed once with a staff token (927 cases, no 5xx).
+The routes were also fuzzed once with a staff token (2026-11-29: 22 operations,
+1507 cases, no 5xx, every response matched the contract). That run is not
+saved: it adds many items, batches and rules to the database (reset with `seed.py`).
 
 ## Error model
 
