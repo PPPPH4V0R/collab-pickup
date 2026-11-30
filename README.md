@@ -4,6 +4,9 @@
 **Founders:** anonymized (Team ID: Team Hortons)
 **Product:** Collab Pickup: a pickup-ordering back-end for shops that sell
 limited collab items, combos and bonus gifts.
+**Live:** https://collab-pickup.onrender.com/customer (staff site `/staff`,
+contract `/docs`; demo users alice, bob, staff, password `collab123`). It runs
+on a free plan: the first visit after 15 idle minutes takes about a minute.
 
 Every sale draws on one pool of units, whether the item is sold on its own or
 inside a combo, so the shop never oversells. Bonus gifts are things of their
@@ -307,7 +310,7 @@ password again from `DEMO_PASSWORD`), then starts the three processes.
 If any of them stops, the container stops and the platform restarts it.
 PostgreSQL runs outside the image. Settings come from the environment:
 `DATABASE_URL`, `JWT_SECRET`, and optionally `DEMO_PASSWORD` (the demo users'
-password; a public deployment sets its own instead of `collab123`).
+password, default `collab123`).
 
 `render.yaml` describes the hosted version for Render: in the Render
 dashboard choose **New > Blueprint** and this repository. Render builds the
