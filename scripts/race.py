@@ -1,7 +1,7 @@
 # Race demo: 100 customers order at the same moment from a burger batch
 # of 10 units. Half order a Hero Burger, half order a Hero Set (burger +
 # soda), so a single and a combo compete for the same burger stock, and
-# the combos also compete for 3 bonus gifts.
+# the combos also compete for the 3 Hero stickers that come with them.
 #
 #   unsafe : stock rows are read WITHOUT FOR UPDATE      -> more than 10 sold
 #   locked : stock rows are locked with FOR UPDATE      -> exactly 10 sold
@@ -49,7 +49,7 @@ def count(sql):
 def run(mode):
     seed.reset(engine)
     print(f"[{mode}] {CUSTOMERS} concurrent orders; burger batch b-burger-1 has 10 units, "
-          f"Hero Set has 3 bonus gifts")
+          f"3 Hero stickers come with the combos")
 
     t0 = time.perf_counter()
     with ThreadPoolExecutor(max_workers=CUSTOMERS) as pool:

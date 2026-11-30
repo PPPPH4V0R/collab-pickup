@@ -1,47 +1,50 @@
 Schemathesis v4.33.2
 ━━━━━━━━━━━━━━━━━━━━
 
- ✅  Loaded specification from http://127.0.0.1:8001/openapi.json (in 0.39s)
+ ✅  Loaded specification from http://127.0.0.1:8001/openapi.json (in 0.45s)
 
      Base URL:         http://127.0.0.1:8001/
      Specification:    Open API 3.1.0
-     Operations:       20 selected / 20 total
+     Operations:       23 selected / 23 total
 
  ✅  API capabilities:
 
      Supports NULL byte in headers:                            ✘
      Accepts backslash and control characters in URL paths:    ✓
 
- ✅  Examples (in 0.56s)
+ ✅  Examples (in 0.69s)
 
-     ✅  4 passed  ⏭  16 skipped
+     ✅  5 passed  ⏭  18 skipped
 
- ✅  Coverage (in 2.98s)
+ ✅  Coverage (in 3.40s)
 
-     ✅ 20 passed
+     ✅ 23 passed
 
- ✅  Fuzzing (in 12.79s)
+ ✅  Fuzzing (in 13.67s)
 
-     ✅ 20 passed
+     ✅ 23 passed
 
- ✅  Stateful (in 2.51s)
+ ✅  Stateful (in 2.60s)
 
-     Scenarios:    56
-     API Links:    8 covered / 18 selected / 18 total (18 inferred)
+     Scenarios:    65
+     API Links:    7 covered / 21 selected / 21 total (21 inferred)
 
-     ✅ 56 passed
+     ✅ 65 passed
 
 =================================== WARNINGS ===================================
 
-Authentication failed: 10 operations returned only 401/403 responses
+Authentication failed: 13 operations returned only 401/403 responses
 
 401 Unauthorized (1 operation):
   - POST /auth/login
-403 Forbidden (9 operations):
+403 Forbidden (12 operations):
   - DELETE /order-rules/{rule_id}
+  - GET /gifts
   - GET /order-rules
   - GET /staff/orders
   - GET /staff/orders-needing-attention
+  - POST /gifts
+  - POST /gifts/{gift_id}/stock
   - POST /items
   - POST /items/{item_id}/batches
   - POST /items/{item_id}/bonus-gifts
@@ -49,6 +52,12 @@ Authentication failed: 10 operations returned only 401/403 responses
   - POST /staff/orders/{order_id}/advance
 
 💡 Ensure valid authentication credentials are set via `--auth` or `-H`
+
+Missing test data: 1 operation repeatedly returned 404 Not Found, preventing tests from reaching your API's core logic
+
+  - DELETE /waitlist/{entry_id}
+
+💡 Add a link from GET /waitlist, or supply the identifiers it returns in your config file
 
 Schema validation mismatch: 1 operation mostly rejected generated data due to validation errors, indicating schema constraints don't match API validation
 
@@ -59,8 +68,8 @@ Schema validation mismatch: 1 operation mostly rejected generated data due to va
 =================================== SUMMARY ====================================
 
 API Operations:
-  Selected: 20/20
-  Tested: 20
+  Selected: 23/23
+  Tested: 23
 
 Test Phases:
   ✅ Examples
@@ -69,12 +78,13 @@ Test Phases:
   ✅ Stateful
 
 Warnings:
-  ⚠️ Authentication failed: 10 operations returned only 401/403 responses
+  ⚠️ Authentication failed: 13 operations returned only 401/403 responses
+  ⚠️ Missing test data: 1 operation repeatedly returned 404 responses
   ⚠️ Schema validation mismatch: 1 operation mostly rejected generated data
 
 Test cases:
-  1422 generated, 1422 passed
+  1706 generated, 1706 passed
 
 Seed: 387
 
-============================= 2 warnings in 19.01s =============================
+============================= 3 warnings in 20.55s =============================

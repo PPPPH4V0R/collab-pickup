@@ -1,13 +1,20 @@
 Demo data reset. API http://127.0.0.1:8001
 
-1. Alice buys three Hero Sets and takes every bonus gift
-  Hero Set gifts  : 0 in stock, 0 waiting
-2. Bob orders a Hero Set and joins the gift waitlist
-  bob's gift      : On the waitlist, 0 ahead
-  Hero Set gifts  : 0 in stock, 1 waiting
-3. Alice cancels one order
-  bob's gift      : Included  (the returned gift went to his order)
-  Hero Set gifts  : 0 in stock, 0 waiting  (it never went back to stock)
-4. Bob's order is paid and reaches the kitchen
+1. Alice buys three Hero Sets and takes every Hero sticker
+  Hero sticker    : 0 in stock, 0 waiting
+2. Bob orders a Snack Set and joins the sticker's waitlist
+  bob's gift      : Hero sticker: on the waitlist, 0 ahead
+3. Alice orders another Hero Set and waits too, behind bob
+  alice's gift    : Hero sticker: on the waitlist, 1 ahead
+  Hero sticker    : 0 in stock, 2 waiting  (one line for both combos)
+4. Alice cancels one of her first Hero Sets
+  bob's gift      : Hero sticker included  (he queued first)
+  alice's gift    : Hero sticker: on the waitlist, 0 ahead
+  Hero sticker    : 0 in stock, 1 waiting  (it never went back to stock)
+5. Staff add one Hero sticker
+  restock         : 1 to the waitlist, 0 to stock
+  alice's gift    : Hero sticker included
+  Hero sticker    : 0 in stock, 0 waiting
+6. Bob's order is paid and reaches the kitchen
   bob's order     : PAID
-  staff queue     : bob: 1 Hero Set -- Give 1 bonus gift
+  staff queue     : bob: 1 Snack Set -- Give Hero sticker
