@@ -26,10 +26,5 @@ class Config:
                              f"Refusing to start with incomplete configuration.")
         return value
 
-    def redacted(self):
-        """What we loaded, safe to print: the database host, never the password."""
-        return {"database": self.database_url.split("@")[-1],
-                "jwt_secret": "***", "payment_url": self.payment_url}
-
 
 settings = Config()
