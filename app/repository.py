@@ -95,11 +95,6 @@ class UnitOfWork(ABC):
         also by a concurrent transaction."""
 
     @abstractmethod
-    def add_bonus_gifts(self, combo_id, quantity):
-        """Add gifts in one atomic step (no read-then-write, so a concurrent
-        order cannot be lost). Returns the new remaining count."""
-
-    @abstractmethod
     def add_bonus_release(self, release):
         """Save a scheduled BonusRelease (sets release.id)."""
 
@@ -112,10 +107,10 @@ class UnitOfWork(ABC):
         """Ids of releases whose time has come and that are not made yet."""
 
     @abstractmethod
-    def release_bonus_gifts(self, release_id, now):
-        """Make one release, exactly once: mark it released and add its gifts
-        to the combo's count in one atomic step. Returns the BonusRelease, or
-        None if it was already released (by another worker)."""
+    def mark_bonus_release_done(self, release_id, now):
+        """Mark one release as made, exactly once. Returns the BonusRelease,
+        or None if it was already made (by another worker). The caller adds
+        its gifts in the same transaction."""
 
     @abstractmethod
     def load_order_rules(self):
@@ -188,34 +183,36 @@ class UnitOfWork(ABC):
     def orders_needing_attention(self):
         """[(Order, username)] for orders whose refund failed for good."""
 
-    # ---------- waitlist ----------
+    # ---------- the gift waitlist: Bonus rows that wait for a gift ----------
 
     @abstractmethod
-    def add_waitlist_entry(self, entry):
-        """Insert it and set entry.id; returns False (and inserts nothing) if
-        this customer already has an open (WAITING or OFFERED) entry for
-        this item, also one inserted by a concurrent transaction."""
+    def lock_waiting_bonuses(self, combo_ids):
+        """The units of these combos waiting for a gift, locked, by id (the
+        order of the line). Always locked after the gift stock rows."""
 
     @abstractmethod
-    def find_waitlist_entry(self, entry_id, user_id=None, lock=False):
-        """The entry (only if it is user_id's, when given), or None."""
+    def lock_order_bonuses(self, order_id):
+        """This order's Bonus rows, locked, by id."""
 
     @abstractmethod
-    def lock_waitlist(self, item_ids):
-        """The open entries (WAITING or OFFERED) for these items, locked,
-        oldest first per item. Always locked after the batches and gifts."""
+    def save_bonuses(self, bonuses):
+        """Write back included and waiting."""
 
     @abstractmethod
-    def save_waitlist_entry(self, entry):
-        """Write back its status, batch_id and offer_expires_at."""
+    def waiting_ahead(self, bonus_ids):
+        """{bonus id: how many units of the same combo wait ahead of it}."""
 
     @abstractmethod
-    def list_waitlist(self, user_id):
-        """The customer's entries, newest first."""
+    def waitlist_lengths(self, combo_ids):
+        """{combo id: how many units wait for its gift}."""
 
     @abstractmethod
-    def lapsed_offer_ids(self, now):
-        """Ids of OFFERED entries whose hold has run out."""
+    def list_waiting(self, user_id):
+        """[(Bonus, order placed at)]: the customer's units waiting for a gift."""
+
+    @abstractmethod
+    def find_bonus(self, bonus_id, user_id, lock=False):
+        """(Bonus, order placed at), only if its order is user_id's; or None."""
 
     # ---------- idempotency records ----------
 

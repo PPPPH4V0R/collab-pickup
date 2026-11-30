@@ -253,28 +253,29 @@ def test_order_breaking_a_rule_gives_422():
         client.delete(f"/order-rules/{rule.json()['ruleId']}", headers=STAFF)
 
 
-# ---------- waitlist ----------
+# ---------- the gift waitlist ----------
 
-def test_staff_cannot_use_the_waitlist():
+def test_staff_cannot_use_the_gift_waitlist():
     assert client.get("/waitlist", headers=STAFF).status_code == 403
-    assert client.post("/items/burger-hero/waitlist", headers=STAFF).status_code == 403
+    assert client.delete("/waitlist/1", headers=STAFF).status_code == 403
 
 
 def test_waitlist_entry_id_must_be_a_number():
-    response = client.post("/waitlist/abc/claim", headers=ALICE)
+    response = client.delete("/waitlist/abc", headers=ALICE)
     assert response.status_code == 400
     assert_error_shape(response, "VALIDATION_ERROR")
 
 
-def test_waitlist_for_a_combo_gives_422():
+def test_waiting_for_a_gift_on_a_single_item_gives_422():
     # Reaches the database (reads the menu); refused by the domain rule.
-    response = client.post("/items/combo-hero-set/waitlist", headers=ALICE)
+    response = client.post("/orders", headers={**ALICE, "Idempotency-Key": secrets.token_hex(8)},
+                           json={"lines": [{"itemId": "fries", "qty": 1, "waitForGift": True}]})
     assert response.status_code == 422
     assert_error_shape(response, "WAITLIST_NOT_ALLOWED")
 
 
-def test_claiming_an_entry_that_is_not_yours_gives_404():
-    response = client.post("/waitlist/999999999/claim", headers=ALICE)
+def test_leaving_an_entry_that_is_not_yours_gives_404():
+    response = client.delete("/waitlist/999999999", headers=ALICE)
     assert response.status_code == 404
     assert_error_shape(response, "WAITLIST_ENTRY_NOT_FOUND")
 

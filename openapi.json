@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Collab Pickup API",
-    "description": "\nPickup ordering for limited collab items, combos and bonus gifts.\n\nEvery error has the shape `{\"error\": {\"code\", \"message\", \"details\"}}`.\n\n| Code | Status | Meaning | Retry? | What the client should do |\n|---|---|---|---|---|\n| `VALIDATION_ERROR` | 400 | The request does not match the schema (bad JSON, missing field or header, qty out of range) | No | Fix the request |\n| `UNAUTHENTICATED` | 401 | No bearer token | After login | Log in, then send it with the token |\n| `INVALID_TOKEN` | 401 | Token forged, tampered, expired, or for another audience | After login | Log in again for a new token |\n| `INVALID_CREDENTIALS` | 401 | Wrong username or password | No | Ask the user again |\n| `FORBIDDEN` | 403 | Your role may not do this | No | Use an account with the right role |\n| `ORDER_NOT_FOUND` | 404 | No such order among yours | No | Check the order id |\n| `ITEM_NOT_FOUND` | 404 | No such item | No | Check the item id |\n| `HTTP_ERROR` | 404/405 | Unknown URL or wrong method | No | Check the URL and method |\n| `SOLD_OUT` | 409 | Not enough units on sale now | No, not with the same key (it replays SOLD_OUT) | Order later with a NEW Idempotency-Key, e.g. when a batch opens |\n| `ORDER_NOT_CANCELLABLE` | 409 | The order is being prepared or has already ended | No | Nothing to do |\n| `ITEM_NOT_SOLD_OUT` | 409 | Waitlist: the item is still on sale | No | Order it instead |\n| `ALREADY_ON_WAITLIST` | 409 | Waitlist: you already joined it for this item | No | Nothing to do |\n| `OFFER_NOT_AVAILABLE` | 409 | Waitlist: no unit is held for you (not yet, or the hold ran out) | No | Wait, or join again later |\n| `WAITLIST_ENTRY_CLOSED` | 409 | Waitlist: the entry was already claimed or has lapsed | No | Nothing to do |\n| `WAITLIST_ENTRY_NOT_FOUND` | 404 | No such waitlist entry among yours | No | Check the entry id |\n| `WAITLIST_NOT_ALLOWED` | 422 | Only limited single items have a waitlist | No | Wait for the combo's sold-out item instead |\n| `ORDER_NOT_ADVANCEABLE` | 409 | Staff: the order has no next pickup step (not paid, or already picked up) | No | Refresh the order queue |\n| `INVALID_TRANSITION` | 409 | The order or waitlist entry changed state at the same moment, so this change no longer applies | No | Read it again; the new state shows what happened |\n| `USERNAME_TAKEN` | 409 | Someone already registered this username | No | Register with another username |\n| `ITEM_ID_TAKEN` | 409 | A menu item with this id already exists | No | Choose another id |\n| `PER_ORDER_LIMIT` | 422 | More units of an item than one order may take | No | Lower the quantity and use a NEW key |\n| `UNKNOWN_ITEM` | 422 | An order line names an item not on the menu | No | Fix the line and use a NEW key |\n| `IDEMPOTENCY_KEY_REUSED` | 422 | This key was already used with a different request | No | Use a NEW key for a new request |\n| `BATCH_NOT_ALLOWED` | 422 | Batches only exist for limited single items | No | Pick a limited single item |\n| `INVALID_ITEM` | 422 | The new item breaks a menu rule; `details.reason` says which | No | Fix the item as the reason says |\n| `ORDER_RULE_VIOLATION` | 422 | The order breaks a shop rule, e.g. \"Each order needs at least 1 drink.\" | No, not with the same key | Add what the message asks for and use a NEW key |\n| `ORDER_RULE_NOT_FOUND` | 404 | Staff: no such active order rule | No | Refresh the list of rules |\n| `INVALID_CHOICE` | 422 | An order line chooses an item that its combo does not offer in that slot | No | Pick one of the slot's options from the menu and use a NEW key |\n| `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |\n| `INTERNAL_ERROR` | 500 | Unexpected failure on our side | Yes, with the SAME Idempotency-Key | Retry later: an order is saved together with its key, so the retry either replays it or places it once |\n\n`POST /orders` needs an `Idempotency-Key`. Resending the same key with the same body\nreturns the original answer with the header `Idempotency-Replayed: true`.\nGET requests and `POST /orders/{id}/cancel` can always be retried safely.\n\nA new order is `PENDING_PAYMENT`; payment happens in the background, and the order then\nbecomes `PAID`, `FAILED` (declined) or `EXPIRED` (unpaid after `paymentDueBy`). A cancelled\norder is `CANCELLED`; if it had been paid it becomes `REFUNDED` once the money is back.\nStaff then move a paid order through `PREPARING`, `READY` and `PICKED_UP`, one step at a\ntime; from `PREPARING` on it can no longer be cancelled.\n\nEvery response carries an `X-Request-ID` header. Send your own (letters, digits, `-`, `_`,\nat most 64) to find your request in our logs; otherwise one is made for you.\n",
+    "description": "\nPickup ordering for limited collab items, combos and bonus gifts.\n\nEvery error has the shape `{\"error\": {\"code\", \"message\", \"details\"}}`.\n\n| Code | Status | Meaning | Retry? | What the client should do |\n|---|---|---|---|---|\n| `VALIDATION_ERROR` | 400 | The request does not match the schema (bad JSON, missing field or header, qty out of range) | No | Fix the request |\n| `UNAUTHENTICATED` | 401 | No bearer token | After login | Log in, then send it with the token |\n| `INVALID_TOKEN` | 401 | Token forged, tampered, expired, or for another audience | After login | Log in again for a new token |\n| `INVALID_CREDENTIALS` | 401 | Wrong username or password | No | Ask the user again |\n| `FORBIDDEN` | 403 | Your role may not do this | No | Use an account with the right role |\n| `ORDER_NOT_FOUND` | 404 | No such order among yours | No | Check the order id |\n| `ITEM_NOT_FOUND` | 404 | No such item | No | Check the item id |\n| `HTTP_ERROR` | 404/405 | Unknown URL or wrong method | No | Check the URL and method |\n| `SOLD_OUT` | 409 | Not enough units on sale now | No, not with the same key (it replays SOLD_OUT) | Order later with a NEW Idempotency-Key, e.g. when a batch opens |\n| `ORDER_NOT_CANCELLABLE` | 409 | The order is being prepared or has already ended | No | Nothing to do |\n| `WAITLIST_ENTRY_NOT_FOUND` | 404 | No such gift waitlist entry among yours | No | Check the entry id |\n| `WAITLIST_NOT_ALLOWED` | 422 | `waitForGift` on a line that is not a combo | No | Remove it and use a NEW key |\n| `ORDER_NOT_ADVANCEABLE` | 409 | Staff: the order has no next pickup step (not paid, or already picked up) | No | Refresh the order queue |\n| `INVALID_TRANSITION` | 409 | The order or waitlist entry changed state at the same moment, so this change no longer applies | No | Read it again; the new state shows what happened |\n| `USERNAME_TAKEN` | 409 | Someone already registered this username | No | Register with another username |\n| `ITEM_ID_TAKEN` | 409 | A menu item with this id already exists | No | Choose another id |\n| `PER_ORDER_LIMIT` | 422 | More units of an item than one order may take | No | Lower the quantity and use a NEW key |\n| `UNKNOWN_ITEM` | 422 | An order line names an item not on the menu | No | Fix the line and use a NEW key |\n| `IDEMPOTENCY_KEY_REUSED` | 422 | This key was already used with a different request | No | Use a NEW key for a new request |\n| `BATCH_NOT_ALLOWED` | 422 | Batches only exist for limited single items | No | Pick a limited single item |\n| `INVALID_ITEM` | 422 | The new item breaks a menu rule; `details.reason` says which | No | Fix the item as the reason says |\n| `ORDER_RULE_VIOLATION` | 422 | The order breaks a shop rule, e.g. \"Each order needs at least 1 drink.\" | No, not with the same key | Add what the message asks for and use a NEW key |\n| `ORDER_RULE_NOT_FOUND` | 404 | Staff: no such active order rule | No | Refresh the list of rules |\n| `INVALID_CHOICE` | 422 | An order line chooses an item that its combo does not offer in that slot | No | Pick one of the slot's options from the menu and use a NEW key |\n| `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |\n| `INTERNAL_ERROR` | 500 | Unexpected failure on our side | Yes, with the SAME Idempotency-Key | Retry later: an order is saved together with its key, so the retry either replays it or places it once |\n\n`POST /orders` needs an `Idempotency-Key`. Resending the same key with the same body\nreturns the original answer with the header `Idempotency-Replayed: true`.\nGET requests and `POST /orders/{id}/cancel` can always be retried safely.\n\nA new order is `PENDING_PAYMENT`; payment happens in the background, and the order then\nbecomes `PAID`, `FAILED` (declined) or `EXPIRED` (unpaid after `paymentDueBy`). A cancelled\norder is `CANCELLED`; if it had been paid it becomes `REFUNDED` once the money is back.\nStaff then move a paid order through `PREPARING`, `READY` and `PICKED_UP`, one step at a\ntime; from `PREPARING` on it can no longer be cancelled.\n\nEvery response carries an `X-Request-ID` header. Send your own (letters, digits, `-`, `_`,\nat most 64) to find your request in our logs; otherwise one is made for you.\n",
     "version": "0.1.0"
   },
   "paths": {
@@ -482,122 +482,14 @@
         }
       }
     },
-    "/items/{item_id}/waitlist": {
-      "post": {
-        "tags": [
-          "waitlist"
-        ],
-        "summary": "Join Waitlist",
-        "description": "Wait for a sold-out limited single item. When a unit comes back it is\nheld for the first person waiting, who then has a short time to claim it.",
-        "operationId": "join_waitlist_items__item_id__waitlist_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "item_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9_-]{1,64}$",
-              "title": "Item Id"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WaitlistEntryOut"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unprocessable Content"
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/waitlist": {
       "get": {
         "tags": [
           "waitlist"
         ],
-        "summary": "My Waitlist",
-        "operationId": "my_waitlist_waitlist_get",
+        "summary": "My Gift Waitlist",
+        "description": "Your combo units waiting for a bonus gift (ordered with waitForGift after\nthe combo's gifts ran out), with how many wait ahead of each.",
+        "operationId": "my_gift_waitlist_waitlist_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -652,9 +544,9 @@
         "tags": [
           "waitlist"
         ],
-        "summary": "Leave Waitlist",
-        "description": "Leave the waitlist. A unit held for you goes to the next person.",
-        "operationId": "leave_waitlist_waitlist__entry_id__delete",
+        "summary": "Leave Gift Waitlist",
+        "description": "Stop waiting for a gift. If one came first, it stays with the order.",
+        "operationId": "leave_gift_waitlist_waitlist__entry_id__delete",
         "security": [
           {
             "HTTPBearer": []
@@ -722,115 +614,6 @@
               }
             },
             "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/waitlist/{entry_id}/claim": {
-      "post": {
-        "tags": [
-          "waitlist"
-        ],
-        "summary": "Claim Offer",
-        "description": "Order the unit held for you (one unit), paid like any order.",
-        "operationId": "claim_offer_waitlist__entry_id__claim_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "entry_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^\\d{1,18}$",
-              "title": "Entry Id"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OrderResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
           },
           "default": {
             "description": "Error",
@@ -1491,7 +1274,7 @@
           "staff"
         ],
         "summary": "Add Bonus Gifts",
-        "description": "Add bonus gifts to a combo, now or (with releaseAt) at a later time.",
+        "description": "Add bonus gifts to a combo, now or (with releaseAt) at a later time. They go\nto the combo's gift waitlist first, unless the combo clears its waitlist on\nrestock.",
         "operationId": "add_bonus_gifts_items__item_id__bonus_gifts_post",
         "security": [
           {
@@ -1526,7 +1309,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MenuItem"
+                  "$ref": "#/components/schemas/BonusGiftsResponse"
                 }
               }
             }
@@ -1792,6 +1575,193 @@
         ],
         "title": "BonusGiftsRequest"
       },
+      "BonusGiftsResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "'single' or 'combo'"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category",
+            "description": "food, drink or other"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price",
+            "examples": [
+              "19.00"
+            ]
+          },
+          "perOrderLimit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Perorderlimit"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available",
+            "description": "Units on sale now; null = unlimited."
+          },
+          "nextRelease": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextrelease",
+            "description": "A single item: when its next batch goes on sale. A combo: when its next bonus gifts are released. Null if nothing is scheduled."
+          },
+          "components": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ComboComponent"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Components"
+          },
+          "choices": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ComboChoice"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choices",
+            "description": "A combo: the slots where the customer may choose an item."
+          },
+          "bonusRemaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bonusremaining"
+          },
+          "bonusAvailable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bonusavailable"
+          },
+          "nextBonusGifts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextbonusgifts",
+            "description": "A combo: how many bonus gifts its next release adds."
+          },
+          "giftWaitlistLength": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Giftwaitlistlength",
+            "description": "A combo: how many units wait for a bonus gift."
+          },
+          "waitlistClearedOnRestock": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waitlistclearedonrestock",
+            "description": "A combo: true = when gifts are restocked the waitlist is cleared and they all go to stock; false = restocked gifts go to the waitlist first."
+          },
+          "toWaitlist": {
+            "type": "integer",
+            "title": "Towaitlist",
+            "description": "Gifts given to units waiting for one."
+          },
+          "toStock": {
+            "type": "integer",
+            "title": "Tostock",
+            "description": "Gifts added to stock (0 when scheduled for later)."
+          },
+          "waitlistCleared": {
+            "type": "boolean",
+            "title": "Waitlistcleared",
+            "description": "The combo cleared its waitlist on this restock."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "price",
+          "perOrderLimit",
+          "available",
+          "toWaitlist",
+          "toStock",
+          "waitlistCleared"
+        ],
+        "title": "BonusGiftsResponse",
+        "description": "The combo after adding gifts, and where the gifts went now."
+      },
       "BonusResult": {
         "properties": {
           "comboId": {
@@ -1801,6 +1771,24 @@
           "included": {
             "type": "boolean",
             "title": "Included"
+          },
+          "waiting": {
+            "type": "boolean",
+            "title": "Waiting",
+            "description": "Waiting in line for a gift.",
+            "default": false
+          },
+          "ahead": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ahead",
+            "description": "While waiting: units ahead in line."
           },
           "message": {
             "type": "string",
@@ -2106,6 +2094,30 @@
             ],
             "title": "Nextbonusgifts",
             "description": "A combo: how many bonus gifts its next release adds."
+          },
+          "giftWaitlistLength": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Giftwaitlistlength",
+            "description": "A combo: how many units wait for a bonus gift."
+          },
+          "waitlistClearedOnRestock": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waitlistclearedonrestock",
+            "description": "A combo: true = when gifts are restocked the waitlist is cleared and they all go to stock; false = restocked gifts go to the waitlist first."
           }
         },
         "type": "object",
@@ -2239,6 +2251,18 @@
             "title": "Category",
             "description": "What order rules count it as (default other).",
             "default": "other"
+          },
+          "clearWaitlistOnRestock": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clearwaitlistonrestock",
+            "description": "A combo only (default false): when gifts are restocked, clear its gift waitlist and put them all in stock, instead of giving them to the waitlist first."
           }
         },
         "type": "object",
@@ -2290,6 +2314,18 @@
                 "drink": "drink-lemonade"
               }
             ]
+          },
+          "waitForGift": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waitforgift",
+            "description": "Optional, for a combo: if its bonus gifts have run out, wait for a returned (or restocked) gift; it is added to this order when it comes. Not for single items."
           }
         },
         "type": "object",
@@ -2684,41 +2720,53 @@
             "type": "string",
             "title": "Entryid"
           },
-          "itemId": {
+          "orderId": {
             "type": "string",
-            "title": "Itemid"
+            "title": "Orderid"
           },
-          "status": {
+          "comboId": {
             "type": "string",
-            "title": "Status",
-            "description": "WAITING, OFFERED, CLAIMED, LAPSED or LEFT"
+            "title": "Comboid"
           },
-          "joinedAt": {
-            "type": "string",
-            "title": "Joinedat"
+          "waiting": {
+            "type": "boolean",
+            "title": "Waiting"
           },
-          "heldUntil": {
+          "included": {
+            "type": "boolean",
+            "title": "Included",
+            "description": "A gift came: it is now part of the order."
+          },
+          "ahead": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Helduntil",
-            "description": "While OFFERED: a unit is held for you until then; claim it before."
+            "title": "Ahead",
+            "description": "While waiting: units ahead of it in line."
+          },
+          "since": {
+            "type": "string",
+            "title": "Since",
+            "description": "When the order was placed."
           }
         },
         "type": "object",
         "required": [
           "entryId",
-          "itemId",
-          "status",
-          "joinedAt",
-          "heldUntil"
+          "orderId",
+          "comboId",
+          "waiting",
+          "included",
+          "ahead",
+          "since"
         ],
-        "title": "WaitlistEntryOut"
+        "title": "WaitlistEntryOut",
+        "description": "A combo unit in one of your orders that waits for a bonus gift."
       },
       "WaitlistResponse": {
         "properties": {

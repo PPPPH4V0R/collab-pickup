@@ -4,7 +4,7 @@
 import json
 from sqlalchemy import create_engine, text
 from app.domain import (Item, Batch, BonusStock, BonusRelease, Order, OrderLine, Claim, Bonus,
-                        OrderRule, OutboxEntry, WaitlistEntry)
+                        OrderRule, OutboxEntry)
 from app.repository import DuplicateRequest, Repository, UnitOfWork
 
 
@@ -122,12 +122,12 @@ class PostgresUnitOfWork(UnitOfWork):
         """Bonus gift counts for these combos, locked in combo_id order when
         lock=True. Bonus rows are always locked after batch rows.
         Returns {combo_id: BonusStock}."""
-        sql = ("SELECT combo_id, remaining FROM bonus_gifts"
+        sql = ("SELECT combo_id, remaining, clear_waitlist_on_restock FROM bonus_gifts"
                " WHERE combo_id = ANY(:ids) ORDER BY combo_id")
         if lock:
             sql += " FOR UPDATE"
         rows = self._run(sql, {"ids": list(combo_ids)}).mappings()
-        return {r["combo_id"]: BonusStock(r["combo_id"], r["remaining"]) for r in rows}
+        return {r["combo_id"]: BonusStock(**r) for r in rows}
 
     def save_stock(self, batches, bonus_stocks):
         for b in batches:
@@ -159,17 +159,11 @@ class PostgresUnitOfWork(UnitOfWork):
             self._run("INSERT INTO combo_components (combo_id, item_id, qty)"
                       " VALUES (:c, :i, :q)", {"c": item.id, "i": part_id, "q": qty})
         if bonus_stock is not None:
-            self._run("INSERT INTO bonus_gifts (combo_id, remaining) VALUES (:c, :r)",
-                      {"c": bonus_stock.combo_id, "r": bonus_stock.remaining})
+            self._run("INSERT INTO bonus_gifts (combo_id, remaining, clear_waitlist_on_restock)"
+                      " VALUES (:c, :r, :clear)",
+                      {"c": bonus_stock.combo_id, "r": bonus_stock.remaining,
+                       "clear": bonus_stock.clear_waitlist_on_restock})
         return True
-
-    def add_bonus_gifts(self, combo_id, quantity):
-        # One statement, no read-then-write. If an order holds this row
-        # (FOR UPDATE), the UPDATE waits for it and then adds to the value
-        # that order committed, so neither change is lost.
-        return self._run("UPDATE bonus_gifts SET remaining = remaining + :n"
-                         " WHERE combo_id = :c RETURNING remaining",
-                         {"n": quantity, "c": combo_id}).scalar()
 
     def add_bonus_release(self, release):
         release.id = self._run(
@@ -189,20 +183,15 @@ class PostgresUnitOfWork(UnitOfWork):
                               " WHERE released_at IS NULL AND release_at <= :now ORDER BY id",
                               {"now": now}).scalars())
 
-    def release_bonus_gifts(self, release_id, now):
-        # Marking it released first locks the row: a second worker's UPDATE
-        # waits, then finds released_at set and changes 0 rows, so the gifts
-        # are added once. The gifts go in with the same one-statement UPDATE
-        # as a staff top-up: an order holding the gift row makes it wait, and
-        # no count is lost.
+    def mark_bonus_release_done(self, release_id, now):
+        # Marking it first locks the row: a second worker's UPDATE waits,
+        # then finds released_at set and changes 0 rows, so a release is
+        # made once.
         row = self._run("UPDATE bonus_gift_releases SET released_at = :now"
                         " WHERE id = :id AND released_at IS NULL"
                         " RETURNING id, combo_id, release_at, quantity, released_at",
                         {"now": now, "id": release_id}).mappings().first()
-        if row is None:
-            return None
-        self.add_bonus_gifts(row["combo_id"], row["quantity"])
-        return BonusRelease(**row)
+        return BonusRelease(**row) if row else None
 
     def load_order_rules(self):
         rows = self._run("SELECT id, category, min_qty, active FROM order_rules"
@@ -238,9 +227,11 @@ class PostgresUnitOfWork(UnitOfWork):
                       " VALUES (:o, :b, :i, :q)",
                       {"o": order.id, "b": claim.batch_id, "i": claim.item_id, "q": claim.qty})
         for bonus in order.bonuses:
-            self._run("INSERT INTO order_bonuses (order_id, combo_id, included)"
-                      " VALUES (:o, :c, :inc)",
-                      {"o": order.id, "c": bonus.combo_id, "inc": bonus.included})
+            bonus.order_id = order.id
+            bonus.id = self._run("INSERT INTO order_bonuses (order_id, combo_id, included, waiting)"
+                                 " VALUES (:o, :c, :inc, :w) RETURNING id",
+                                 {"o": order.id, "c": bonus.combo_id, "inc": bonus.included,
+                                  "w": bonus.waiting}).scalar()
 
     def get_order(self, order_id, user_id, lock=False):
         """An order is always looked up by its id AND its owner, so one
@@ -272,8 +263,8 @@ class PostgresUnitOfWork(UnitOfWork):
         claims = [Claim(r["batch_id"], r["item_id"], r["qty"]) for r in self._run(
             "SELECT batch_id, item_id, qty FROM order_claims WHERE order_id = :o ORDER BY id",
             p).mappings()]
-        bonuses = [Bonus(r["combo_id"], r["included"]) for r in self._run(
-            "SELECT combo_id, included FROM order_bonuses WHERE order_id = :o ORDER BY id",
+        bonuses = [Bonus(**r) for r in self._run(
+            f"SELECT {self.BONUS_COLUMNS} FROM order_bonuses WHERE order_id = :o ORDER BY id",
             p).mappings()]
         return Order(row["id"], row["user_id"], row["status"], row["total"], row["currency"],
                      row["payment_due_by"], row["created_at"], lines, claims, bonuses,
@@ -338,55 +329,60 @@ class PostgresUnitOfWork(UnitOfWork):
                          " WHERE o.needs_attention ORDER BY o.created_at").mappings().all()
         return [(self._to_order(r), r["username"]) for r in rows]
 
-    # ---------- waitlist ----------
+    # ---------- the gift waitlist: Bonus rows that wait for a gift ----------
 
-    WAITLIST_COLUMNS = "id, item_id, user_id, status, created_at, batch_id, offer_expires_at"
+    BONUS_COLUMNS = "id, order_id, combo_id, included, waiting"
 
-    def add_waitlist_entry(self, entry):
-        # The unique index on OPEN entries (WAITING, OFFERED) decides between
-        # two joins at once; a closed entry (LEFT, CLAIMED, LAPSED) does not
-        # count, so a customer can join again later.
-        entry.id = self._run(
-            "INSERT INTO waitlist_entries (item_id, user_id, status, created_at)"
-            " VALUES (:i, :u, :s, :at)"
-            " ON CONFLICT (item_id, user_id) WHERE status IN ('WAITING', 'OFFERED')"
-            " DO NOTHING RETURNING id",
-            {"i": entry.item_id, "u": entry.user_id, "s": entry.status,
-             "at": entry.created_at}).scalar()
-        return entry.id is not None
+    def lock_waiting_bonuses(self, combo_ids):
+        rows = self._run(f"SELECT {self.BONUS_COLUMNS} FROM order_bonuses"
+                         " WHERE waiting AND combo_id = ANY(:ids) ORDER BY id FOR UPDATE",
+                         {"ids": list(combo_ids)}).mappings()
+        return [Bonus(**r) for r in rows]
 
-    def find_waitlist_entry(self, entry_id, user_id=None, lock=False):
-        sql = f"SELECT {self.WAITLIST_COLUMNS} FROM waitlist_entries WHERE id = :id"
-        if user_id is not None:
-            sql += " AND user_id = :u"                 # only your own entry
+    def lock_order_bonuses(self, order_id):
+        rows = self._run(f"SELECT {self.BONUS_COLUMNS} FROM order_bonuses"
+                         " WHERE order_id = :o ORDER BY id FOR UPDATE", {"o": order_id}).mappings()
+        return [Bonus(**r) for r in rows]
+
+    def save_bonuses(self, bonuses):
+        for b in bonuses:
+            self._run("UPDATE order_bonuses SET included = :inc, waiting = :w WHERE id = :id",
+                      {"inc": b.included, "w": b.waiting, "id": b.id})
+
+    def waiting_ahead(self, bonus_ids):
+        # Read only: a place in line is information, not something to lock.
+        rows = self._run("SELECT b.id, (SELECT COUNT(*) FROM order_bonuses w"
+                         "               WHERE w.waiting AND w.combo_id = b.combo_id"
+                         "               AND w.id < b.id) AS ahead"
+                         " FROM order_bonuses b WHERE b.id = ANY(:ids)",
+                         {"ids": list(bonus_ids)}).mappings()
+        return {r["id"]: r["ahead"] for r in rows}
+
+    def waitlist_lengths(self, combo_ids):
+        rows = self._run("SELECT combo_id, COUNT(*) AS n FROM order_bonuses"
+                         " WHERE waiting AND combo_id = ANY(:ids) GROUP BY combo_id",
+                         {"ids": list(combo_ids)}).mappings()
+        return {r["combo_id"]: r["n"] for r in rows}
+
+    def list_waiting(self, user_id):
+        rows = self._run("SELECT b.id, b.order_id, b.combo_id, b.included, b.waiting,"
+                         " o.created_at FROM order_bonuses b JOIN orders o ON o.id = b.order_id"
+                         " WHERE b.waiting AND o.user_id = :u ORDER BY b.id",
+                         {"u": user_id}).mappings().all()
+        return [(Bonus(r["combo_id"], r["included"], r["waiting"], r["id"], r["order_id"]),
+                 r["created_at"]) for r in rows]
+
+    def find_bonus(self, bonus_id, user_id, lock=False):
+        sql = ("SELECT b.id, b.order_id, b.combo_id, b.included, b.waiting, o.created_at"
+               " FROM order_bonuses b JOIN orders o ON o.id = b.order_id"
+               " WHERE b.id = :id AND o.user_id = :u")       # only your own
         if lock:
-            sql += " FOR UPDATE"
-        row = self._run(sql, {"id": entry_id, "u": user_id}).mappings().first()
-        return WaitlistEntry(**row) if row else None
-
-    def lock_waitlist(self, item_ids):
-        rows = self._run(f"SELECT {self.WAITLIST_COLUMNS} FROM waitlist_entries"
-                         " WHERE item_id = ANY(:ids) AND status IN ('WAITING', 'OFFERED')"
-                         " ORDER BY item_id, created_at, id FOR UPDATE",
-                         {"ids": list(item_ids)}).mappings()
-        return [WaitlistEntry(**r) for r in rows]
-
-    def save_waitlist_entry(self, entry):
-        self._run("UPDATE waitlist_entries SET status = :s, batch_id = :b, offer_expires_at = :e"
-                  " WHERE id = :id",
-                  {"s": entry.status, "b": entry.batch_id, "e": entry.offer_expires_at,
-                   "id": entry.id})
-
-    def list_waitlist(self, user_id):
-        rows = self._run(f"SELECT {self.WAITLIST_COLUMNS} FROM waitlist_entries"
-                         " WHERE user_id = :u ORDER BY created_at DESC, id DESC",
-                         {"u": user_id}).mappings()
-        return [WaitlistEntry(**r) for r in rows]
-
-    def lapsed_offer_ids(self, now):
-        return list(self._run("SELECT id FROM waitlist_entries WHERE status = 'OFFERED'"
-                              " AND offer_expires_at <= :now ORDER BY id",
-                              {"now": now}).scalars())
+            sql += " FOR UPDATE OF b"
+        r = self._run(sql, {"id": bonus_id, "u": user_id}).mappings().first()
+        if r is None:
+            return None
+        return (Bonus(r["combo_id"], r["included"], r["waiting"], r["id"], r["order_id"]),
+                r["created_at"])
 
     # ---------- idempotency records ----------
 

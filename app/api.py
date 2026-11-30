@@ -22,10 +22,6 @@ STATUS = {
     "ORDER_NOT_CANCELLABLE": 409,
     "ORDER_NOT_ADVANCEABLE": 409,
     "INVALID_TRANSITION": 409,
-    "ITEM_NOT_SOLD_OUT": 409,
-    "ALREADY_ON_WAITLIST": 409,
-    "OFFER_NOT_AVAILABLE": 409,
-    "WAITLIST_ENTRY_CLOSED": 409,
     "WAITLIST_ENTRY_NOT_FOUND": 404,
     "WAITLIST_NOT_ALLOWED": 422,
     "USERNAME_TAKEN": 409,
@@ -131,35 +127,20 @@ def cancel_order(order_id: str = Path(pattern=schemas.ID_PATTERN),
 ENTRY_ID = r"^\d{1,18}$"
 
 
-@router.post("/items/{item_id}/waitlist", status_code=201, response_model=schemas.WaitlistEntryOut,
-             responses=errors(400, 401, 403, 404, 409, 422), tags=["waitlist"])
-def join_waitlist(item_id: str = Path(pattern=schemas.ID_PATTERN),
-                  user: User = Depends(require_role("customer"))):
-    """Wait for a sold-out limited single item. When a unit comes back it is
-    held for the first person waiting, who then has a short time to claim it."""
-    return service.join_waitlist(user.id, item_id)
-
-
 @router.get("/waitlist", response_model=schemas.WaitlistResponse,
             responses=errors(401, 403), tags=["waitlist"])
-def my_waitlist(user: User = Depends(require_role("customer"))):
-    return service.my_waitlist(user.id)
+def my_gift_waitlist(user: User = Depends(require_role("customer"))):
+    """Your combo units waiting for a bonus gift (ordered with waitForGift after
+    the combo's gifts ran out), with how many wait ahead of each."""
+    return service.my_gift_waitlist(user.id)
 
 
 @router.delete("/waitlist/{entry_id}", response_model=schemas.WaitlistEntryOut,
-               responses=errors(400, 401, 403, 404, 409), tags=["waitlist"])
-def leave_waitlist(entry_id: str = Path(pattern=ENTRY_ID),
-                   user: User = Depends(require_role("customer"))):
-    """Leave the waitlist. A unit held for you goes to the next person."""
-    return service.leave_waitlist(user.id, int(entry_id))
-
-
-@router.post("/waitlist/{entry_id}/claim", status_code=201, response_model=schemas.OrderResponse,
-             responses=errors(400, 401, 403, 404, 409), tags=["waitlist"])
-def claim_offer(entry_id: str = Path(pattern=ENTRY_ID),
-                user: User = Depends(require_role("customer"))):
-    """Order the unit held for you (one unit), paid like any order."""
-    return service.claim_offer(user.id, int(entry_id))
+               responses=errors(400, 401, 403, 404), tags=["waitlist"])
+def leave_gift_waitlist(entry_id: str = Path(pattern=ENTRY_ID),
+                        user: User = Depends(require_role("customer"))):
+    """Stop waiting for a gift. If one came first, it stays with the order."""
+    return service.leave_gift_waitlist(user.id, int(entry_id))
 
 
 # ---------- staff ----------
@@ -180,7 +161,8 @@ def add_menu_item(body: schemas.NewItemRequest, user: User = Depends(require_rol
     batches yet, so it shows as sold out until a batch is added."""
     components = [c.model_dump() for c in body.components] if body.components else None
     return service.add_menu_item(body.id, body.name, body.kind, body.price, body.limited,
-                                 body.perOrderLimit, components, body.bonusGifts, body.category)
+                                 body.perOrderLimit, components, body.bonusGifts, body.category,
+                                 body.clearWaitlistOnRestock)
 
 
 @router.get("/order-rules", response_model=schemas.OrderRuleListResponse,
@@ -229,10 +211,12 @@ def orders_needing_attention(user: User = Depends(require_role("staff"))):
     return service.orders_needing_attention()
 
 
-@router.post("/items/{item_id}/bonus-gifts", response_model=schemas.MenuItem,
+@router.post("/items/{item_id}/bonus-gifts", response_model=schemas.BonusGiftsResponse,
              responses=errors(400, 401, 403, 404, 422), tags=["staff"])
 def add_bonus_gifts(body: schemas.BonusGiftsRequest,
                     item_id: str = Path(pattern=schemas.ID_PATTERN),
                     user: User = Depends(require_role("staff"))):
-    """Add bonus gifts to a combo, now or (with releaseAt) at a later time."""
+    """Add bonus gifts to a combo, now or (with releaseAt) at a later time. They go
+    to the combo's gift waitlist first, unless the combo clears its waitlist on
+    restock."""
     return service.add_bonus_gifts(item_id, body.quantity, body.releaseAt)

@@ -81,6 +81,11 @@ class MenuItem(BaseModel):
     bonusAvailable: bool | None = None
     nextBonusGifts: int | None = Field(default=None, description=(
         "A combo: how many bonus gifts its next release adds."))
+    giftWaitlistLength: int | None = Field(default=None, description=(
+        "A combo: how many units wait for a bonus gift."))
+    waitlistClearedOnRestock: bool | None = Field(default=None, description=(
+        "A combo: true = when gifts are restocked the waitlist is cleared and they all go "
+        "to stock; false = restocked gifts go to the waitlist first."))
 
 
 class MenuResponse(BaseModel):
@@ -101,6 +106,9 @@ class OrderLineIn(BaseModel):
         "Optional, for a combo: slot -> chosen item, e.g. {\"drink\": \"drink-lemonade\"}. "
         "A slot left out gets its default item; a line without choices orders the defaults."),
         examples=[{"drink": "drink-lemonade"}])
+    waitForGift: bool | None = Field(default=None, description=(
+        "Optional, for a combo: if its bonus gifts have run out, wait for a returned (or "
+        "restocked) gift; it is added to this order when it comes. Not for single items."))
 
 
 class PlaceOrderRequest(BaseModel):
@@ -123,6 +131,8 @@ class ClaimedUnit(BaseModel):
 class BonusResult(BaseModel):
     comboId: str
     included: bool
+    waiting: bool = Field(default=False, description="Waiting in line for a gift.")
+    ahead: int | None = Field(default=None, description="While waiting: units ahead in line.")
     message: str
 
 
@@ -186,6 +196,9 @@ class NewItemRequest(BaseModel):
     bonusGifts: int | None = Field(default=None, ge=0, le=1000)
     category: Literal["food", "drink", "other"] = Field(default="other", description=(
         "What order rules count it as (default other)."))
+    clearWaitlistOnRestock: bool | None = Field(default=None, description=(
+        "A combo only (default false): when gifts are restocked, clear its gift waitlist "
+        "and put them all in stock, instead of giving them to the waitlist first."))
 
 
 class BonusGiftsRequest(BaseModel):
@@ -196,16 +209,25 @@ class BonusGiftsRequest(BaseModel):
 
 
 class WaitlistEntryOut(BaseModel):
+    """A combo unit in one of your orders that waits for a bonus gift."""
     entryId: str
-    itemId: str
-    status: str = Field(description="WAITING, OFFERED, CLAIMED, LAPSED or LEFT")
-    joinedAt: str
-    heldUntil: str | None = Field(description="While OFFERED: a unit is held for you until "
-                                              "then; claim it before.")
+    orderId: str
+    comboId: str
+    waiting: bool
+    included: bool = Field(description="A gift came: it is now part of the order.")
+    ahead: int | None = Field(description="While waiting: units ahead of it in line.")
+    since: str = Field(description="When the order was placed.")
 
 
 class WaitlistResponse(BaseModel):
     entries: list[WaitlistEntryOut]
+
+
+class BonusGiftsResponse(MenuItem):
+    """The combo after adding gifts, and where the gifts went now."""
+    toWaitlist: int = Field(description="Gifts given to units waiting for one.")
+    toStock: int = Field(description="Gifts added to stock (0 when scheduled for later).")
+    waitlistCleared: bool = Field(description="The combo cleared its waitlist on this restock.")
 
 
 class AttentionOrder(BaseModel):

@@ -6,7 +6,7 @@
 # as with a database row.
 import copy
 from datetime import datetime, timezone
-from app.domain import IN_PROGRESS, OFFERED, OUTBOX_PENDING, PENDING_PAYMENT, WAITING
+from app.domain import IN_PROGRESS, OUTBOX_PENDING, PENDING_PAYMENT
 from app.repository import DuplicateRequest, Repository, UnitOfWork
 
 
@@ -22,9 +22,9 @@ class MemoryRepository(Repository):
             "orders": {},
             "outcomes": {},              # (user_id, key) -> (request_hash, outcome)
             "outbox": {},                # entry id -> OutboxEntry
-            "waitlist": {},              # entry id -> WaitlistEntry
             "gift_releases": {},         # release id -> BonusRelease
             "rules": {},                 # rule id -> OrderRule
+            "last_bonus_id": 0,          # Bonus rows get ids in order, like a table
         }
 
     def unit_of_work(self):
@@ -112,10 +112,6 @@ class MemoryUnitOfWork(UnitOfWork):
             self.data["bonus"][bonus_stock.combo_id] = copy.deepcopy(bonus_stock)
         return True
 
-    def add_bonus_gifts(self, combo_id, quantity):
-        self.data["bonus"][combo_id].remaining += quantity
-        return self.data["bonus"][combo_id].remaining
-
     def add_bonus_release(self, release):
         release.id = len(self.data["gift_releases"]) + 1
         self.data["gift_releases"][release.id] = copy.deepcopy(release)
@@ -130,12 +126,11 @@ class MemoryUnitOfWork(UnitOfWork):
         return sorted(r.id for r in self.data["gift_releases"].values()
                       if r.released_at is None and r.release_at <= now)
 
-    def release_bonus_gifts(self, release_id, now):
+    def mark_bonus_release_done(self, release_id, now):
         release = self.data["gift_releases"][release_id]
         if release.released_at is not None:
             return None
         release.released_at = now
-        self.add_bonus_gifts(release.combo_id, release.quantity)
         return copy.deepcopy(release)
 
     def load_order_rules(self):
@@ -155,6 +150,9 @@ class MemoryUnitOfWork(UnitOfWork):
     # ---------- orders ----------
 
     def add_order(self, order):
+        for bonus in order.bonuses:               # ids from one counter, like a sequence
+            self.data["last_bonus_id"] += 1
+            bonus.id, bonus.order_id = self.data["last_bonus_id"], order.id
         self.data["orders"][order.id] = copy.deepcopy(order)
 
     def get_order(self, order_id, user_id, lock=False):
@@ -213,40 +211,51 @@ class MemoryUnitOfWork(UnitOfWork):
                          key=lambda o: o.created_at)
         return [(copy.deepcopy(o), names.get(o.user_id)) for o in flagged]
 
-    # ---------- waitlist ----------
+    # ---------- the gift waitlist: Bonus rows that wait for a gift ----------
 
-    def add_waitlist_entry(self, entry):
-        if any(e.item_id == entry.item_id and e.user_id == entry.user_id
-               and e.status in (WAITING, OFFERED) for e in self.data["waitlist"].values()):
-            return False
-        entry.id = len(self.data["waitlist"]) + 1
-        self.data["waitlist"][entry.id] = copy.deepcopy(entry)
-        return True
+    def _all_bonuses(self):
+        return sorted((b for o in self.data["orders"].values() for b in o.bonuses),
+                      key=lambda b: b.id)
 
-    def find_waitlist_entry(self, entry_id, user_id=None, lock=False):
-        entry = self.data["waitlist"].get(entry_id)
-        if entry is None or (user_id is not None and entry.user_id != user_id):
-            return None
-        return copy.deepcopy(entry)
+    def lock_waiting_bonuses(self, combo_ids):
+        wanted = set(combo_ids)
+        return copy.deepcopy([b for b in self._all_bonuses()
+                              if b.waiting and b.combo_id in wanted])
 
-    def lock_waitlist(self, item_ids):
-        wanted = set(item_ids)
-        entries = [e for e in self.data["waitlist"].values()
-                   if e.item_id in wanted and e.status in (WAITING, OFFERED)]
-        entries.sort(key=lambda e: (e.item_id, e.created_at, e.id))
-        return copy.deepcopy(entries)
+    def lock_order_bonuses(self, order_id):
+        return copy.deepcopy(self.data["orders"][order_id].bonuses)
 
-    def save_waitlist_entry(self, entry):
-        self.data["waitlist"][entry.id] = copy.deepcopy(entry)
+    def save_bonuses(self, bonuses):
+        for saved in bonuses:
+            order = self.data["orders"][saved.order_id]
+            order.bonuses = [copy.deepcopy(saved) if b.id == saved.id else b
+                             for b in order.bonuses]
 
-    def list_waitlist(self, user_id):
-        mine = [e for e in self.data["waitlist"].values() if e.user_id == user_id]
-        mine.sort(key=lambda e: (e.created_at, e.id), reverse=True)
-        return copy.deepcopy(mine)
+    def waiting_ahead(self, bonus_ids):
+        everyone = self._all_bonuses()
+        mine = [b for b in everyone if b.id in set(bonus_ids)]
+        return {b.id: sum(1 for w in everyone
+                          if w.waiting and w.combo_id == b.combo_id and w.id < b.id)
+                for b in mine}
 
-    def lapsed_offer_ids(self, now):
-        return sorted(e.id for e in self.data["waitlist"].values()
-                      if e.status == OFFERED and e.offer_expires_at <= now)
+    def waitlist_lengths(self, combo_ids):
+        lengths = {}
+        for b in self._all_bonuses():
+            if b.waiting and b.combo_id in set(combo_ids):
+                lengths[b.combo_id] = lengths.get(b.combo_id, 0) + 1
+        return lengths
+
+    def list_waiting(self, user_id):
+        return [(copy.deepcopy(b), self.data["orders"][b.order_id].created_at)
+                for b in self._all_bonuses()
+                if b.waiting and self.data["orders"][b.order_id].user_id == user_id]
+
+    def find_bonus(self, bonus_id, user_id, lock=False):
+        for b in self._all_bonuses():
+            order = self.data["orders"][b.order_id]
+            if b.id == bonus_id and order.user_id == user_id:
+                return copy.deepcopy(b), order.created_at
+        return None
 
     # ---------- idempotency records ----------
 

@@ -32,7 +32,9 @@ BATCHES = [("b-burger-1", "burger-hero", "-1 hour", 10),
            ("b-soda-1", "drink-blue-soda", "-1 hour", 10),
            ("b-lemonade-1", "drink-lemonade", "-1 hour", 10)]
 
-BONUS_GIFTS = [("combo-hero-set", 3)]       # 3 coasters for the Hero Set
+# combo, gifts, clear its gift waitlist on restock? (False: restocked gifts
+# go to the waiting units first)
+BONUS_GIFTS = [("combo-hero-set", 3, False)]    # 3 coasters for the Hero Set
 GIFT_RELEASES = [("combo-hero-set", "+1 day", 3)]   # 3 more coasters tomorrow
 
 
@@ -41,7 +43,7 @@ def reset(engine):
         conn.execute(text(
             "TRUNCATE users, items, combo_components, batches, bonus_gifts,"
             " orders, order_lines, order_claims, order_bonuses,"
-            " idempotency_records, waitlist_entries, outbox, bonus_gift_releases,"
+            " idempotency_records, outbox, bonus_gift_releases,"
             " combo_options, order_rules"
             " RESTART IDENTITY CASCADE"))
         password_hash = hash_password(DEMO_PASSWORD)
@@ -67,9 +69,10 @@ def reset(engine):
             conn.execute(text("INSERT INTO batches (id, item_id, release_at, quantity, remaining)"
                               " VALUES (:id, :i, now() + CAST(:off AS interval), :q, :q)"),
                          {"id": batch_id, "i": item_id, "off": offset, "q": quantity})
-        for combo_id, remaining in BONUS_GIFTS:
-            conn.execute(text("INSERT INTO bonus_gifts (combo_id, remaining) VALUES (:c, :r)"),
-                         {"c": combo_id, "r": remaining})
+        for combo_id, remaining, clear in BONUS_GIFTS:
+            conn.execute(text("INSERT INTO bonus_gifts (combo_id, remaining,"
+                              " clear_waitlist_on_restock) VALUES (:c, :r, :clear)"),
+                         {"c": combo_id, "r": remaining, "clear": clear})
         for combo_id, offset, quantity in GIFT_RELEASES:
             conn.execute(text("INSERT INTO bonus_gift_releases (combo_id, release_at, quantity)"
                               " VALUES (:c, now() + CAST(:off AS interval), :q)"),

@@ -38,17 +38,11 @@ CURRENCY = "CAD"
 PAYMENT_WINDOW = timedelta(minutes=15)    # how long the customer has to pay
 PREP_TIME = timedelta(minutes=15)         # from placing an order to ready for pickup
 
-# Waitlist entries. The life of an entry:
-#   WAITING -> OFFERED   a unit came back and is held for this person
-#   OFFERED -> CLAIMED   they ordered it
-#   OFFERED -> LAPSED    they did not order it in time; it goes to the next person
-#   WAITING / OFFERED -> LEFT   they left the waitlist
-WAITING = "WAITING"
-OFFERED = "OFFERED"
-CLAIMED = "CLAIMED"
-LAPSED = "LAPSED"
-LEFT = "LEFT"
-OFFER_WINDOW = timedelta(minutes=10)      # how long a unit is held for the first in line
+# The gift waitlist: a combo unit ordered after the combo's bonus gifts ran
+# out can wait for one. It is the order's Bonus row itself:
+#   included                      it has a gift
+#   not included, waiting         it waits in line (by row id, oldest first)
+#   not included, not waiting     no gift, and not waiting (any more)
 
 
 # ---------- errors: each rule violation has a stable, machine-readable code ----------
@@ -124,32 +118,12 @@ class NotACombo(DomainError):
 
 class WaitlistNotAllowed(DomainError):
     code = "WAITLIST_NOT_ALLOWED"
-    message = "Only limited single items have a waitlist."
-
-
-class ItemNotSoldOut(DomainError):
-    code = "ITEM_NOT_SOLD_OUT"
-    message = "This item is still on sale; order it instead."
-
-
-class AlreadyOnWaitlist(DomainError):
-    code = "ALREADY_ON_WAITLIST"
-    message = "You are already on the waitlist for this item."
+    message = "Only a combo line can wait for a bonus gift."
 
 
 class WaitlistEntryNotFound(DomainError):
     code = "WAITLIST_ENTRY_NOT_FOUND"
-    message = "No such waitlist entry."
-
-
-class OfferNotAvailable(DomainError):
-    code = "OFFER_NOT_AVAILABLE"
-    message = "No unit is held for this waitlist entry (not yet, or no longer)."
-
-
-class WaitlistEntryClosed(DomainError):
-    code = "WAITLIST_ENTRY_CLOSED"
-    message = "This waitlist entry has already been used or has lapsed."
+    message = "No such waitlist entry among yours."
 
 
 class OrderRuleViolation(DomainError):
@@ -242,9 +216,11 @@ class Batch:
 
 
 class BonusStock:
-    """Bonus gifts left for one combo (contended resource 2)."""
-    def __init__(self, combo_id, remaining):
+    """Bonus gifts left for one combo (contended resource 2), and what a
+    restock does to the combo's gift waitlist (staff choose it per combo)."""
+    def __init__(self, combo_id, remaining, clear_waitlist_on_restock=False):
         self.combo_id, self.remaining = combo_id, remaining
+        self.clear_waitlist_on_restock = clear_waitlist_on_restock
 
 
 class BonusRelease:
@@ -268,9 +244,22 @@ class Claim:
 
 
 class Bonus:
-    """One combo unit in an order, and whether it came with a bonus gift."""
-    def __init__(self, combo_id, included):
-        self.combo_id, self.included = combo_id, included
+    """One combo unit in an order: did it come with a bonus gift, and if not,
+    is it waiting in line for one? id orders the line (oldest first)."""
+    def __init__(self, combo_id, included, waiting=False, id=None, order_id=None):
+        self.combo_id, self.included, self.waiting = combo_id, included, waiting
+        self.id, self.order_id = id, order_id
+
+    def take_gift(self):
+        """A gift came for this waiting unit: it now has one, like any other."""
+        if not self.waiting:
+            raise InvalidTransition(bonusId=self.id)
+        self.included, self.waiting = True, False
+
+    def leave(self):
+        """Stop waiting (left by the customer, or the order ended or was
+        picked up). Leaving twice, or after a gift came, changes nothing."""
+        self.waiting = False
 
 
 class Order:
@@ -412,119 +401,29 @@ def refund_for(order, correlation_id):
                        correlation_id)
 
 
-class WaitlistEntry:
-    """One customer waiting for one unit of a sold-out limited item."""
-    def __init__(self, id, item_id, user_id, status, created_at,
-                 batch_id=None, offer_expires_at=None):
-        self.id, self.item_id, self.user_id = id, item_id, user_id
-        self.status, self.created_at = status, created_at
-        self.batch_id = batch_id                   # where the held unit belongs
-        self.offer_expires_at = offer_expires_at   # held for them until then
+def line_parts(line):
+    """(item_id, qty, choices, wait_for_gift) of an order line; the last two
+    are optional (a line from before they existed means: defaults, no wait)."""
+    item_id, qty, *rest = line
+    choices = rest[0] if rest else None
+    wait = bool(rest[1]) if len(rest) > 1 else False
+    return item_id, qty, choices, wait
 
-    def offer(self, batch_id, now):
-        """A unit of this item came back: hold it for this person."""
-        if self.status != WAITING:
-            raise InvalidTransition(entryId=self.id, status=self.status)
-        self.status, self.batch_id = OFFERED, batch_id
-        self.offer_expires_at = now + OFFER_WINDOW
-
-    def offer_lapsed(self, now):
-        return self.status == OFFERED and now >= self.offer_expires_at
-
-    def lapse(self, now):
-        """The hold ran out before they ordered."""
-        if not self.offer_lapsed(now):
-            raise InvalidTransition(entryId=self.id, status=self.status)
-        self.status = LAPSED
-
-    def leave(self):
-        """They leave the waitlist. Returns True when they were holding a
-        unit that must now go to someone else. Leaving twice changes nothing."""
-        if self.status == LEFT:
-            return False
-        if self.status not in (WAITING, OFFERED):
-            raise WaitlistEntryClosed(entryId=self.id, status=self.status)
-        holding = self.status == OFFERED
-        self.status = LEFT
-        return holding
-
-    def claim(self, now):
-        """They order the unit held for them, before the hold runs out."""
-        if self.status != OFFERED or now >= self.offer_expires_at:
-            raise OfferNotAvailable(entryId=self.id, status=self.status)
-        self.status = CLAIMED
-
-
-def join_waitlist(item, units_on_sale, user_id, now):
-    """Anyone may wait for a limited single item, but only while it is sold
-    out (otherwise they can simply order it). A combo is sold out because one
-    of its items is: wait for that item."""
-    if item.is_combo or not item.limited:
-        raise WaitlistNotAllowed(itemId=item.id)
-    if units_on_sale > 0:
-        raise ItemNotSoldOut(itemId=item.id, available=units_on_sale)
-    return WaitlistEntry(None, item.id, user_id, WAITING, now)
-
-
-def offer_returned_units(order, batches, waitlist, now):
-    """Called right after give_back(), in the same transaction: each unit of
-    a limited item that came back goes straight to the first person waiting
-    for it, so it never shows as on sale and nobody else can take it.
-    Its batch gives the unit up again (remaining - 1); the entry holds it.
-    waitlist: the entries for these items, oldest first.
-    Returns the entries that got a unit."""
-    offered = []
-    for claim in order.claims:
-        for _ in range(claim.qty):
-            entry = first_waiting(waitlist, claim.item_id)
-            if entry is None:
-                break                              # nobody waiting: the unit stays on sale
-            batches[claim.batch_id].remaining -= 1
-            entry.offer(claim.batch_id, now)
-            offered.append(entry)
-    return offered
-
-
-def pass_on(batch, item_id, waitlist, now):
-    """A held unit was given up (the offer lapsed, or its holder left). The
-    next person waiting gets it; if nobody is waiting it goes back on sale.
-    Returns the entry that got it, or None."""
-    entry = first_waiting(waitlist, item_id)
-    if entry is None:
-        batch.remaining += 1
-        return None
-    entry.offer(batch.id, now)
-    return entry
-
-
-def first_waiting(waitlist, item_id):
-    return next((e for e in waitlist if e.item_id == item_id and e.status == WAITING), None)
-
-
-def order_for_offer(entry, order_id, item, now):
-    """The holder of an offer orders it: an order for that one unit, taken
-    from the unit held for them (no batch changes), paid like any order."""
-    entry.claim(now)
-    return Order(order_id, entry.user_id, PENDING_PAYMENT, item.price, CURRENCY,
-                 now + PAYMENT_WINDOW, now, [OrderLine(item.id, 1, item.price)],
-                 [Claim(entry.batch_id, item.id, 1)], [],
-                 ready_estimate=ready_estimate(now))
-
-
-# ---------- rules for placing an order ----------
 
 def units_needed(wanted, items):
     """Turn the order lines into single-item unit counts. A combo is
     expanded into its components (with the customer's choices), so a Hero
     Set and a Hero Burger both count against the same burger stock.
-    wanted: list of (item_id, qty) or (item_id, qty, choices).
+    wanted: list of (item_id, qty[, choices[, wait_for_gift]]).
     Returns {single item_id: qty}."""
     units = {}
-    for item_id, qty, *chosen in wanted:
+    for item_id, qty, choices, wait in map(line_parts, wanted):
         item = items.get(item_id)
         if item is None:
             raise UnknownItem(itemId=item_id)
-        for part_id, part_qty in item.parts(chosen[0] if chosen else None).items():
+        if wait and not item.is_combo:
+            raise WaitlistNotAllowed(itemId=item_id)
+        for part_id, part_qty in item.parts(choices).items():
             units[part_id] = units.get(part_id, 0) + part_qty * qty
     return units
 
@@ -583,20 +482,21 @@ def place_order(order_id, user_id, wanted, units, items, batches, bonus_stock, n
             claims += _take_from_batches(item_id, qty, batches)
 
     # 3. Each combo unit gets a bonus gift if one is left. Running out of
-    #    gifts never blocks the order; it is recorded as included=False.
+    #    gifts never blocks the order; it is recorded as included=False, and
+    #    if the customer asked to wait, the unit joins the gift waitlist.
     bonuses = []
-    for item_id, qty, *_ in wanted:
+    for item_id, qty, _, wait in map(line_parts, wanted):
         if items[item_id].is_combo:
             for _ in range(qty):
                 stock = bonus_stock.get(item_id)
                 included = stock is not None and stock.remaining > 0
                 if included:
                     stock.remaining -= 1
-                bonuses.append(Bonus(item_id, included))
+                bonuses.append(Bonus(item_id, included, waiting=wait and not included))
 
     # 4. Price the order.
-    lines = [OrderLine(item_id, qty, items[item_id].price, chosen[0] if chosen else None)
-             for item_id, qty, *chosen in wanted]
+    lines = [OrderLine(item_id, qty, items[item_id].price, choices)
+             for item_id, qty, choices, _ in map(line_parts, wanted)]
     total = sum((line.unit_price * line.qty for line in lines), Decimal("0.00"))
 
     return Order(order_id, user_id, PENDING_PAYMENT, total, CURRENCY,
@@ -635,6 +535,63 @@ def give_back(order, batches, bonus_stock):
     for bonus in order.bonuses:
         if bonus.included:
             bonus_stock[bonus.combo_id].remaining += 1
+
+
+# ---------- the gift waitlist ----------
+
+def hand_out_gifts(count, waiting, stock):
+    """count gifts came in for stock's combo. The units waiting for one get
+    them first, oldest first; what is left goes into stock.
+    waiting: that combo's waiting units, ordered by id.
+    Returns the units that got a gift."""
+    given = []
+    for bonus in waiting:
+        if count == 0:
+            break
+        if bonus.waiting:
+            bonus.take_gift()
+            given.append(bonus)
+            count -= 1
+    stock.remaining += count
+    return given
+
+
+def hand_out_returned(order, bonus_stock, waiting):
+    """Right after give_back(): the gifts that came back from this order are
+    handed out again by the same rule, so a returned gift goes to the first
+    unit waiting for it and reaches stock only if nobody waits.
+    waiting: the waiting units of these combos (not this order's), by id."""
+    given = []
+    for combo_id, stock in bonus_stock.items():
+        returned = sum(1 for b in order.bonuses if b.included and b.combo_id == combo_id)
+        if returned:
+            stock.remaining -= returned          # give_back() counted them as stock
+            line = [b for b in waiting if b.combo_id == combo_id]
+            given += hand_out_gifts(returned, line, stock)
+    return given
+
+
+def restock_gifts(stock, count, waiting):
+    """Staff add gifts to a combo (now, or a scheduled release comes due).
+    A combo that keeps its line: the waiting units get them first, the rest
+    go into stock. A combo that clears its line on restock: every waiting
+    unit leaves the line and all the gifts go into stock, for later orders.
+    Returns (units that got a gift, units that were taken off the line)."""
+    if stock.clear_waitlist_on_restock:
+        for bonus in waiting:
+            bonus.leave()
+        stock.remaining += count
+        return [], list(waiting)
+    return hand_out_gifts(count, waiting, stock), []
+
+
+def leave_gift_waitlist(order):
+    """The order ended or was picked up: none of its units waits any more.
+    Returns the units that left."""
+    left = [b for b in order.bonuses if b.waiting]
+    for bonus in left:
+        bonus.leave()
+    return left
 
 
 # ---------- rules for the menu and for staff ----------
@@ -690,7 +647,8 @@ def new_batch(batch_id, item, release_at, quantity):
 
 
 def new_menu_item(item_id, name, kind, price, limited, per_order_limit,
-                  components, bonus_gifts, items, category="other"):
+                  components, bonus_gifts, items, category="other",
+                  clear_waitlist_on_restock=None):
     """Staff add a single item or a combo to the menu.
     components: [(item_id, qty)] for a combo; items: the current menu.
     Returns (Item, BonusStock or None). A combo always gets a gift row,
@@ -699,7 +657,7 @@ def new_menu_item(item_id, name, kind, price, limited, per_order_limit,
         raise InvalidItem(itemId=item_id, reason="The price must be greater than 0.")
 
     if kind == "single":
-        if components or bonus_gifts is not None:
+        if components or bonus_gifts is not None or clear_waitlist_on_restock is not None:
             raise InvalidItem(itemId=item_id,
                               reason="A single item has no components and no bonus gifts.")
         # A new limited item has no batches yet, so it shows as sold out
@@ -725,7 +683,7 @@ def new_menu_item(item_id, name, kind, price, limited, per_order_limit,
                                      "(a combo cannot contain a combo).")
     combo = Item(item_id, name, "combo", price, False, None, dict(components),
                  category=category)
-    return combo, BonusStock(item_id, bonus_gifts or 0)
+    return combo, BonusStock(item_id, bonus_gifts or 0, bool(clear_waitlist_on_restock))
 
 
 def check_takes_bonus_gifts(item):

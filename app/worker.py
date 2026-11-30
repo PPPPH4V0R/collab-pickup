@@ -17,7 +17,7 @@ from app.config import settings
 from app.logs import correlation_id, log
 from app.payment import PaymentClient, PaymentDeclined, PaymentTimeout, PaymentUnavailable
 from app.postgres_repository import PostgresRepository, make_engine
-from app.service import lock_for_hold, pass_on_hold, return_stock
+from app.service import restock, return_stock
 
 MAX_ATTEMPTS = 5                     # after the 5th failed try we give up
 LEASE = timedelta(seconds=60)        # a claimed entry is ours for this long
@@ -46,10 +46,9 @@ class Worker:
         self.rng = rng                       # the jitter's random numbers
 
     def run_once(self):
-        """One round: expire overdue orders and waitlist holds, then send the
-        entries that are due."""
+        """One round: expire overdue orders, release scheduled bonus gifts,
+        then send the outbox entries that are due."""
         self.expire_overdue()
-        self.lapse_offers()
         self.release_bonus_gifts()
         with self.repo.unit_of_work() as uow:
             entries = uow.claim_outbox(self.clock(), LEASE, BATCH)
@@ -127,7 +126,7 @@ class Worker:
         with self.repo.unit_of_work() as uow:
             order = uow.lock_order(entry.order_id)
             if order.mark_failed():
-                return_stock(uow, order, self.clock())
+                return_stock(uow, order)
             uow.save_order(order)
             check_later = entry.give_up_charging(declined)
             if check_later:
@@ -210,43 +209,25 @@ class Worker:
                 if not order.is_overdue(now):        # paid or cancelled meanwhile
                     continue
                 order.expire(now)
-                return_stock(uow, order, self.clock())
+                return_stock(uow, order)
                 uow.save_order(order)
             log("order.expired", order_id=order_id)
 
 
-    def lapse_offers(self):
-        """Units held on the waitlist for too long go to the next person
-        waiting, or back on sale. One entry per transaction, locked in the
-        usual order (batches, then the waitlist)."""
-        correlation_id.set(None)
-        now = self.clock()
-        with self.repo.unit_of_work() as uow:
-            entry_ids = uow.lapsed_offer_ids(now)
-        for entry_id in entry_ids:
-            with self.repo.unit_of_work() as uow:
-                entry, batches, waitlist = lock_for_hold(uow, entry_id)
-                if not entry.offer_lapsed(now):          # claimed or left meanwhile
-                    continue
-                entry.lapse(now)
-                pass_on_hold(uow, entry, batches, waitlist, now)
-                uow.save_waitlist_entry(entry)
-            log("waitlist.lapsed", entry_id=entry_id, item_id=entry.item_id)
-
-
     def release_bonus_gifts(self):
-        """Scheduled bonus gifts whose time has come are added to their
-        combo's count, each release in its own transaction and exactly once.
-        If the worker is late, the gifts only appear later; never twice."""
+        """Scheduled bonus gifts whose time has come are released by the
+        combo's restock rule (to the gift waitlist first, or clearing it),
+        each release in its own transaction and exactly once. If the worker
+        is late, the gifts only appear later; never twice."""
         correlation_id.set(None)
         now = self.clock()
         with self.repo.unit_of_work() as uow:
             release_ids = uow.due_bonus_release_ids(now)
         for release_id in release_ids:
             with self.repo.unit_of_work() as uow:
-                release = uow.release_bonus_gifts(release_id, now)
-            if release is not None:
-                log("bonus_gifts.released", combo_id=release.combo_id, quantity=release.quantity)
+                release = uow.mark_bonus_release_done(release_id, now)
+                if release is not None:
+                    restock(uow, release.combo_id, release.quantity)
 
 
 def main():
