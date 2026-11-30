@@ -6,9 +6,11 @@
 limited collab items, combos and bonus gifts.
 
 Every sale draws on one pool of units, whether the item is sold on its own or
-inside a combo, so the shop never oversells. Bonus gifts are counted
-separately: when they run out, a combo keeps selling and the customer is told
-at ordering time that this combo comes without its gift.
+inside a combo, so the shop never oversells. Bonus gifts are things of their
+own, each with one stock and one waitlist; a combo links one or more gifts,
+and combos that link the same gift share both. When a gift runs out, a combo
+keeps selling and the customer is told at ordering time which gift it comes
+without, and can wait for it.
 
 Orders are paid through a payment provider we do not own (MockPay, a
 separate process). The order and the intent to charge are saved in one
@@ -27,45 +29,47 @@ MockPay (port 4000), PostgreSQL (port 5434).
 
 ## Features
 
-- `GET /menu`: items and combos with live availability; whether each combo still has its bonus gift; `nextRelease` (a single item: when its next batch goes on sale; a combo: when its next bonus gifts are released, with `nextBonusGifts`); `readyIfOrderedNow`
+- `GET /menu`: items and combos with live availability; each combo's `gifts` (name, how many per unit, how many left, how many wait, what a restock does) and whether it still comes with all of them (`bonusAvailable`, `bonusRemaining`); `nextRelease` (a single item: when its next batch goes on sale; a combo: when the next stock of one of its gifts arrives, with `nextBonusGifts`); `readyIfOrderedNow`
 - `POST /orders`: place an order; `Idempotency-Key` header required
   - combos are expanded into their items; one stock pool per item
   - an order line may carry optional `choices` for a combo, e.g. `{"drink": "drink-lemonade"}` instead of the default Blue Soda; a line without choices gets the defaults, exactly as before; a choice the slot does not offer → `422 INVALID_CHOICE`
   - per-order limits (e.g. at most 2 Hero Burgers per order, alone or in combos)
   - the shop's order rules (e.g. at least 1 drink per order, counting the drink inside a combo) → `422 ORDER_RULE_VIOLATION` with a sentence saying what is missing
   - units are taken from the earliest released batch
-  - one bonus gift per combo while gifts last; when gifts run out the order still succeeds with `included: false`
-  - the batch rows and bonus-gift rows are locked with `SELECT ... FOR UPDATE` in a fixed order (no overselling, no deadlock)
+  - each combo unit gets each of its gifts while that gift lasts; a gift that ran out is recorded with `included: false` and the order still succeeds. The order's `bonus` has one entry per gift per unit, with `giftId` and `giftName`
+  - the batch rows and gift rows are locked with `SELECT ... FOR UPDATE` in a fixed order (no overselling, no deadlock)
   - same key + same body → the original response again (`Idempotency-Replayed: true`); same key + different body → `422 IDEMPOTENCY_KEY_REUSED`
   - the order is `PENDING_PAYMENT`; in the same transaction a `CHARGE` entry is written to the outbox (no network call while placing the order)
 - Payment in the background (see "Payments"): `PAID`, `FAILED` (declined, or the provider unreachable after 5 tries), `EXPIRED` (unpaid after the 15-minute window); stock and gifts go back for failed and expired orders
 - Every order has `readyBy`: placed + 15 minutes (`domain.PREP_TIME`)
 - `GET /orders`, `GET /orders/{id}`: your own orders only (someone else's order → `404`)
-- `POST /orders/{id}/cancel`: cancel your own order while it awaits payment or is paid; units go back to their batches, gifts to the gift count (or to the gift waitlist, below), and a paid order is refunded (`CANCELLED`, then `REFUNDED`). Once it is being prepared it can no longer be cancelled (`409 ORDER_NOT_CANCELLABLE`)
-- Pickup (staff only): `GET /staff/orders` is the queue of paid orders not picked up yet, with the customer and the bonus gifts to hand over; `POST /staff/orders/{id}/advance` moves an order one step: `PAID` → `PREPARING` → `READY` → `PICKED_UP` (no skipping: `409 ORDER_NOT_ADVANCEABLE`)
+- `POST /orders/{id}/cancel`: cancel your own order while it awaits payment or is paid; units go back to their batches, gifts to their stock (or to the gift's waitlist, below), and a paid order is refunded (`CANCELLED`, then `REFUNDED`). Once it is being prepared it can no longer be cancelled (`409 ORDER_NOT_CANCELLABLE`)
+- Pickup (staff only): `GET /staff/orders` is the queue of paid orders not picked up yet, with the customer and the gifts to hand over, by name; `POST /staff/orders/{id}/advance` moves an order one step: `PAID` → `PREPARING` → `READY` → `PICKED_UP` (no skipping: `409 ORDER_NOT_ADVANCEABLE`)
 - Order rules (staff only): `GET /order-rules`, `POST /order-rules` (`{category, minQty}`: at least minQty food / drink / other items per order), `DELETE /order-rules/{id}` (switches it off). No rule is active in the demo data
-- Gift waitlist: when a combo's bonus gifts have run out, an order line can ask to wait for one (`waitForGift`). A gift that comes back from a cancelled, failed or expired order goes straight to the first unit waiting for it and is added to that order (no claiming, no extra payment); restocked gifts go to the line first too, unless the combo clears its line on restock. Orders show `waiting` and `ahead` per combo unit; `GET /waitlist` lists your waiting units and `DELETE /waitlist/{id}` leaves the line (see "Gift waitlist")
+- Gift waitlist: when a combo's gift has run out, an order line can ask to wait for it (`waitForGift`). Each gift has one line, shared by every combo that links it. A gift that comes back from a cancelled, failed or expired order goes straight to whoever waited longest for that gift, whichever combo they ordered, and is added to that order (no claiming, no extra payment); restocked gifts go to the line first too, unless the gift clears its line on restock. Orders show `waiting` and `ahead` per gift; `GET /waitlist` lists your places in line and `DELETE /waitlist/{id}` leaves one (see "Gift waitlist")
 - `POST /items/{id}/batches` (staff only): schedule a release batch
-- `POST /items` (staff only): add a single item or a combo to the menu. A combo is made of existing single items and uses their stock and per-order limits; a new limited item shows as sold out until it gets a batch. Id taken → `409 ITEM_ID_TAKEN`; a broken menu rule → `422 INVALID_ITEM` with `details.reason`; a combo may set `clearWaitlistOnRestock` (default false, fixed once created)
-- `POST /items/{id}/bonus-gifts` (staff only): add bonus gifts to a combo, in one atomic `UPDATE ... SET remaining = remaining + n` so a concurrent order is never lost; with an optional `releaseAt` (with a time zone) the gifts are scheduled and the payment worker releases them at that time, exactly once
+- `POST /items` (staff only): add a single item or a combo to the menu. A combo is made of existing single items and uses their stock and per-order limits; a new limited item shows as sold out until it gets a batch. Id taken → `409 ITEM_ID_TAKEN`; a broken menu rule → `422 INVALID_ITEM` with `details.reason`. A combo links existing gifts with `gifts: [{giftId, qty}]`; a combo created the older way, with `bonusGifts` (and `clearWaitlistOnRestock`), gets a gift of its own, `gift-<combo id>`
+- Gifts (staff only): `GET /gifts` (stock, how many wait, the next scheduled stock), `POST /gifts` (`{id, name, quantity, clearWaitlistOnRestock}`; id taken → `409 GIFT_ID_TAKEN`), `POST /gifts/{id}/stock` (add stock now, or with `releaseAt` (with a time zone) at that time: the payment worker releases it then, exactly once; no such gift → `404 GIFT_NOT_FOUND`)
+- `POST /items/{id}/bonus-gifts` (staff only, the older way): add stock to a combo's gift, for a combo with exactly one gift (otherwise `422 COMBO_GIFT_AMBIGUOUS`: use the gift itself)
 - `GET /staff/orders-needing-attention` (staff only): orders whose refund failed after every retry, or whose payment could not be confirmed either way, for a person to check and refund by hand
 - `POST /auth/login`: username + password → JWT (15 minutes)
 - `POST /auth/register`: sign up as a **customer** (never staff) and get a token at once; a taken username → `409 USERNAME_TAKEN`
 - `GET /healthz` (liveness), `GET /readyz` (readiness: can reach the database)
 - Every response carries `X-Request-ID` (the caller's, or a new one); logs are one JSON object per line
-- A web front end: the customer site (`/login`, `/customer`: sign up, menu with next-batch countdowns, cart, orders with their status and gift waitlist; `/checkout`) and the staff site (`/staff/login`, `/staff`: orders needing attention, the pickup queue, inventory, batches, bonus gifts, new items and combos)
+- A web front end: the customer site (`/login`, `/customer`: sign up, menu with next-batch countdowns, cart, orders with their status and gift waitlist; `/checkout`) and the staff site (`/staff/login`, `/staff`: orders needing attention, the pickup queue, inventory, batches, gifts, new items and combos)
 
 ### Contract change during the term
 
 `POST /auth/register`, `POST /items`, `POST /items/{id}/bonus-gifts`,
 `GET /staff/orders-needing-attention`, the pickup operations (`GET /staff/orders`,
-`POST /staff/orders/{id}/advance`) and the gift waitlist operations (`GET /waitlist`,
-`DELETE /waitlist/{id}`) were added after the first version of the contract; orders gained new status values (`PAID`,
+`POST /staff/orders/{id}/advance`), the gift waitlist operations (`GET /waitlist`,
+`DELETE /waitlist/{id}`) and the gift operations (`GET /gifts`, `POST /gifts`,
+`POST /gifts/{id}/stock`) were added after the first version of the contract; orders gained new status values (`PAID`,
 `FAILED`, `EXPIRED`, `REFUNDED`, `PREPARING`, `READY`, `PICKED_UP`) in the
 existing `status` string and a new field `readyBy`; menu entries gained
-`nextRelease`, `nextBonusGifts`, `category` and `choices`, the menu
-`readyIfOrderedNow`, adding bonus gifts an optional `releaseAt`, new items an
-optional `category`, the order rules operations were added, and **order lines
+`nextRelease`, `nextBonusGifts`, `category`, `choices` and `gifts`, order
+gifts `giftId` and `giftName`, the menu `readyIfOrderedNow`, adding bonus gifts
+an optional `releaseAt`, new items an optional `category` and `gifts`, the order rules operations were added, and **order lines
 gained the optional `choices` field** (the change the proposal planned: "add an
 optional choices field to combo lines; clients that omit it get the default
 item"). These are **backward-compatible** changes: they only add operations,
@@ -94,7 +98,7 @@ app/
   schemas.py     request/response models = the JSON Schemas of the contract
   auth.py        password hashing, issue()/verify() JWT, current_user (401), require_role (403)
   service.py     service layer: one method per use case, transactions, idempotency, ownership
-  domain.py      domain layer: Item, Batch, BonusStock, Order (with its status changes),
+  domain.py      domain layer: Item, Batch, Gift, Bonus, Order (with its status changes),
                  OutboxEntry and every business rule
   repository.py           data layer interface: Repository, UnitOfWork (no SQL)
   postgres_repository.py  the real implementation: all SQL, FOR UPDATE, SKIP LOCKED, READ COMMITTED
@@ -106,7 +110,7 @@ mockpay/app.py   MockPay, the stand-in payment provider (its own process, data i
                  failures forced per request with X-Demo-* headers)
 migrations/      001_core.sql, 002_waitlist_outbox.sql, 003_payments.sql, 004_pickup_waitlist.sql,
                  005_rejoin_gift_releases.sql, 006_choices_order_rules.sql,
-                 007_gift_waitlist.sql
+                 007_gift_waitlist.sql, 008_gift_types.sql
 migrate.py       applies the migrations in order, once each
 seed.py          resets the database to the demo data
 scripts/         payment_demo.py, waitlist_demo.py, race.py, double_submit.py, attacks.py,
@@ -170,9 +174,10 @@ Demo users: `alice` and `bob` (customers) and `staff` (staff), all with the
 password `collab123`. It is demo data, set in `seed.py`; the real secrets
 (the database password and `JWT_SECRET`) stay in `.env`.
 Demo menu: Hero Burger (limited, max 2 per order; 10 on sale now, 6 more in a
-batch that opens tomorrow), Blue Soda (limited, 10), Fries (unlimited), and
-the Hero Set combo (burger + Blue Soda or Lemonade) with 3 bonus gifts and 3 more scheduled for
-tomorrow.
+batch that opens tomorrow), Blue Soda (limited, 10), Fries (unlimited), the
+Hero Set combo (burger + Blue Soda or Lemonade) and the Snack Set combo
+(burger + fries). Both combos come with the Hero sticker: 3 in stock, shared,
+and 3 more scheduled for tomorrow.
 
 ### 5. Run it: three processes and the database
 
@@ -201,35 +206,37 @@ and error codes are demonstrated with `/docs`, the scripts and the tests.
 
 - **Customer site.** `/login` has *Log in* and *Sign up*; staff accounts are
   refused there. `/customer` shows the menu (price, stock, sold out, combo
-  contents, whether a combo still comes with a bonus gift; on a sold-out
-  single item "Next batch: <time> · <countdown>"; on a combo whose gifts ran
-  out "Bonus gifts have run out · Next gifts: <time> · <countdown>" when more
-  gifts are scheduled; the countdowns tick every second), a cart with a
-  *Checkout* button, and the customer's orders (time, items, total, status,
-  pay-by time, ready-around time, bonus gift while the order goes ahead,
+  contents, "Comes with Hero sticker" on a combo; on a sold-out single item
+  "Next batch: <time> · <countdown>"; on a combo whose gift ran out "Hero
+  sticker has run out · More: <time> · <countdown>" when more is scheduled;
+  the countdowns tick every second), a cart with a *Checkout* button, and
+  the customer's orders (time, items, total, status, pay-by time,
+  ready-around time, gifts while the order goes ahead,
   *Cancel* while awaiting payment or paid). Statuses: Awaiting payment, Paid,
   Preparing, Ready for pickup, Picked up, Payment failed, Expired, Cancelled,
-  Refunded; a notice says when an order is ready for pickup. The bonus gift
-  of each combo unit shows *Included*, *On the waitlist · N ahead of you*
-  (with *Leave*) or *Ran out*. The page looks again every 3 seconds while an
+  Refunded; a notice says when an order is ready for pickup. Each gift shows
+  its name, alone when included, or *on the waitlist, N ahead of you* (with
+  *Leave*), or *ran out*. The page looks again every 3 seconds while an
   order is still on its way.
-- **Checkout.** `/checkout` shows the lines (and whether each combo comes with
-  its gift), the total, when it should be ready, the pickup name and the
+- **Checkout.** `/checkout` shows the lines (and what each combo comes with,
+  or which gift ran out), the total, when it should be ready, the pickup name and the
   payment method ("MockPay test card"; there are no card fields). *Place
   order* then shows "Processing payment…" until the order is paid (or the
-  payment failed). One `Idempotency-Key` per checkout. If a combo's bonus
-  gifts have run out, a dialog first says how many wait ahead and what a
+  payment failed). One `Idempotency-Key` per checkout. If a combo's gift has
+  run out, a dialog first says, once per gift, how many wait ahead and what a
   restock does to the line, with *Join the waitlist* / *No thanks*.
 - **Staff site.** `/staff/login` has no sign-up (staff accounts come from
   `seed.py`) and refuses customer accounts. `/staff` shows the orders needing
   attention (refunds that failed, payments not confirmed), the pickup queue
-  (customer, items, "Give 1 bonus gift", ready by, status, and one button for
+  (customer, items, "Give Hero sticker", ready by, status, and one button for
   the next step: Start preparing / Ready for pickup / Picked up), the
-  inventory (with how many units wait for each combo's gift), and forms to
-  add a release batch, add bonus gifts (the result says how many went to the
-  waitlist and how many to stock, or that the waitlist was cleared), and
-  create a new item or a new combo (with *Clear the gift waitlist when gifts
-  are restocked*).
+  inventory (with each combo's gifts), the gifts (stock, how many wait, the
+  next scheduled stock) with a form to add stock now or later (the result
+  says how many went to the waitlist and how many to stock, or that the
+  waitlist was cleared), and forms to add a release batch, a new gift (with
+  *A restock clears its waitlist*), a new item, or a new combo with its items
+  and gifts. After every staff action the pickup queue is read again, so a
+  gift that went to a waiting order shows at once.
 
 Each browser tab keeps its own login (the token is in `sessionStorage`), so
 one tab can be the customer site and another the staff site. Without a valid
@@ -315,7 +322,7 @@ with the correlation id. Set `API_URL` or `PAYMENT_URL` to run it against
 other ports. Afterwards, open the "Payment worker" window again (or rerun
 `start.bat`) so orders placed on the website get paid.
 
-### Gift waitlist: a returned gift goes to the first order waiting
+### Gift waitlist: a returned gift goes to whoever waited longest
 
 With the API and MockPay running (the "Payment worker" window may stay open):
 
@@ -323,11 +330,13 @@ With the API and MockPay running (the "Payment worker" window may stay open):
 python scripts/waitlist_demo.py
 ```
 
-Alice buys three Hero Sets and takes every bonus gift; Bob orders a Hero Set
-and joins the gift waitlist; Alice cancels one order. Bob's order now includes
-the gift and the stock is still 0 (it never went back to stock); once Bob's
-order is paid, the staff pickup queue says "Give 1 bonus gift". A sample run
-is in `waitlist_demo_output.txt`.
+Alice buys three Hero Sets and takes every Hero sticker; Bob orders a Snack
+Set and waits for the sticker; Alice orders another Hero Set and waits behind
+him (one line for both combos); Alice cancels one of her first orders. Bob,
+who queued first, gets the sticker, Alice moves up, and the stock stays 0 (it
+never went back to stock). Staff then add one sticker, and it goes to
+Alice's waiting order. Once Bob's order is paid, the staff pickup queue says
+"Give Hero sticker". A sample run is in `waitlist_demo_output.txt`.
 
 ### Concurrency and security
 
@@ -357,18 +366,19 @@ python -m pytest -q
 | File | What it tests | Needs |
 |---|---|---|
 | `tests/test_domain.py` | every business rule in `domain.py` on plain objects | nothing |
-| `tests/test_service_memory.py` | the use cases on the in-memory repository: order, replay, key reuse, ownership, cancel, registration, new items and combos, bonus gifts | nothing |
+| `tests/test_service_memory.py` | the use cases on the in-memory repository: order, replay, key reuse, ownership, cancel, registration, new items and combos, gift stock | nothing |
 | `tests/test_service.py` | the same use cases on the real database, plus 8 concurrent sign-ups with one username, a new item selling after its first batch, and 20 orders racing 10 gift top-ups (the counts must balance) | PostgreSQL running |
-| `tests/test_api.py` | the HTTP layer with FastAPI's TestClient: 401, 403, 400 and the one error shape; registration (201, 409, role ignored); new menu items (403, 201, 409, 422, 400); pages are never cached; staff-only routes (orders needing attention, the pickup queue, order rules) refuse customers; a scheduled gift needs a time zone; waitlist and choice errors (400, 404, 422); an order breaking a rule (422); `X-Request-ID` kept, replaced or made, and saved on the outbox entry | PostgreSQL for the tests that reach it (about half: registration, new items, waitlist, choices, order rules, correlation id) |
+| `tests/test_api.py` | the HTTP layer with FastAPI's TestClient: 401, 403, 400 and the one error shape; registration (201, 409, role ignored); new menu items (403, 201, 409, 422, 400); pages are never cached; staff-only routes (orders needing attention, the pickup queue, order rules) refuse customers; a scheduled gift needs a time zone; waitlist and choice errors (400, 404, 422); an order breaking a rule (422); gifts (403, 201, 409, 404, a combo with two gifts, `COMBO_GIFT_AMBIGUOUS` 422, linking a missing gift 422); `X-Request-ID` kept, replaced or made, and saved on the outbox entry | PostgreSQL for the tests that reach it (about half: registration, new items, gifts, waitlist, choices, order rules, correlation id) |
 | `tests/test_contract.py` | the committed `openapi.json` equals the contract the code generates | nothing |
 | `tests/test_worker.py` | every branch of the payment worker with a fake provider and a test clock: paid, declined, timeout then asked, retries and backoff then give up, backoff jitter within ×0.5–×1.5 and fixed when the random numbers are injected, expiry, no charge for an expired or cancelled order, an earlier charge found after expiry and refunded, a charge never confirmed in 5 tries found later and refunded (or sent to staff), a decline never looked up, cancel during a charge refunded, refund failing → needs attention, a crashed worker's entry sent after its lease | nothing |
 | `tests/test_worker_postgres.py` | the worker's SQL: two workers never claim the same entry (`SKIP LOCKED`), results commit with the order and the stock, expiry and a failed refund | PostgreSQL running |
 | `tests/test_pickup.py` | the pickup steps one at a time, no cancelling once preparing, the staff queue with its gifts, `readyBy` | nothing |
-| `tests/test_gift_waitlist.py` | gift waitlist rules (line order, the rest to stock, keep or clear on restock, single items cannot wait) and the use cases in memory: joining, returned gifts to the first in line, an ended or picked-up order leaving the line, a gift handed on when its order ends, leaving, restocks now and scheduled, places in line, the books always balance | nothing |
-| `tests/test_gift_waitlist_postgres.py` | races on PostgreSQL: a gift comes back while someone orders and waits, while the waiting order is cancelled, while the first in line leaves; restocks that serve or clear the line (also a scheduled one); places in line; 9 cancels and orders at once; a cancel paused on purpose while a gift is handed to it. After each: stock + gifts held by live orders = gifts ever added | PostgreSQL running |
+| `tests/test_gift_waitlist.py` | gift rules (line order, the rest to stock, keep or clear on restock, single items cannot wait, combos sharing one gift's stock, a unit getting the gifts left and waiting only for the missing ones, a returned gift going to that gift's line only) and the use cases in memory: joining, a Snack Set and a Hero Set in one line, a combo with several gifts, staff adding gifts and stock, a combo made the older way getting a gift of its own, returned gifts to the first in line, an ended or picked-up order leaving the line, a gift handed on when its order ends, leaving, restocks now and scheduled, places in line, the books always balance | nothing |
+| `tests/test_gift_waitlist_postgres.py` | races on PostgreSQL: a gift comes back while someone orders and waits, while the waiting order is cancelled, while the first in line leaves; restocks that serve or clear the line (also a scheduled one); places in line; 9 cancels and orders at once; a cancel paused on purpose while a gift is handed to it; Hero Sets and Snack Sets racing for the last stickers, sharing one line, cancelling and waiting at once, and orders with both combos racing a restock (no deadlock). After each, per gift: stock + held by live orders = ever added | PostgreSQL running |
+| `tests/test_migration_008.py` | upgrading a database with data from migrations 001–007 to 008, in a schema of its own that is rolled back: each combo's gift count becomes a gift with the same stock and restock rule, every order keeps its gift or its place in line, scheduled releases follow, `bonus_gifts` is gone | PostgreSQL running |
 | `tests/test_choices.py` | combo choices: defaults without choices, a choice replaces its slot's default, invalid choices refused, limits and availability with choices, a Milestone request body still orders the default drink, same key with another choice is a reuse | nothing |
 | `tests/test_order_rules.py` | order rules: the drink inside a combo counts, a switched-off rule does not apply, the sentences; adding and removing a rule | nothing |
-| `tests/test_bonus_releases.py` | scheduled bonus gifts: shown on the menu, released once when due, a past time means now; on PostgreSQL, three workers releasing while 10 orders take gifts: released once, the counts balance | PostgreSQL for the last test |
+| `tests/test_bonus_releases.py` | scheduled gift stock: shown on the menu, released once when due, a past time means now; on PostgreSQL, three workers releasing while 10 orders take gifts: released once, the counts balance | PostgreSQL for the last test |
 | `tests/test_mockpay.py` | MockPay: one charge per idempotency key, lookup by key, each `X-Demo-*` header (decline, timeout still charges, unavailable, refund, slow lookups) | nothing |
 
 `test_service.py` and `test_worker_postgres.py` reset the database to the demo
@@ -419,7 +429,9 @@ Every error has the same shape:
 | 404 | `WAITLIST_ENTRY_NOT_FOUND` (also for someone else's entry) | No |
 | 422 | `WAITLIST_NOT_ALLOWED` (`waitForGift` on a line that is not a combo) | No: new key |
 | 409 | `USERNAME_TAKEN` | No: register with another username |
-| 409 | `ITEM_ID_TAKEN` | No: choose another id |
+| 409 | `ITEM_ID_TAKEN`, `GIFT_ID_TAKEN` | No: choose another id |
+| 404 | `GIFT_NOT_FOUND` (staff) | No |
+| 422 | `COMBO_GIFT_AMBIGUOUS` (staff: the combo has no gift or several) | No: add stock to the gift itself, `POST /gifts/{id}/stock` |
 | 422 | `PER_ORDER_LIMIT`, `UNKNOWN_ITEM` | No: change the order and use a new key |
 | 422 | `IDEMPOTENCY_KEY_REUSED` | No: a new request needs a new key |
 | 422 | `BATCH_NOT_ALLOWED` | No |
@@ -437,14 +449,14 @@ description of `openapi.json` (shown at the top of `/docs`).
 
 Placing an order is one transaction at `READ COMMITTED`. It expands combos,
 checks per-order limits, then locks the released batch rows of the needed
-items (`ORDER BY item_id, release_at, id FOR UPDATE`) and then the combo's
-bonus-gift row (`ORDER BY combo_id FOR UPDATE`). It checks stock, takes
+items (`ORDER BY item_id, release_at, id FOR UPDATE`) and then the rows of
+the gifts its combos link (`ORDER BY id FOR UPDATE`). It checks stock, takes
 units, writes the order, and writes the idempotency record with
 `INSERT ... ON CONFLICT DO NOTHING`, all before one commit. Because every
 transaction (including cancel) takes its locks in the same order, two orders
 can never wait on each other in a circle. The gift waitlist adds one more
-layer at the end: the order, its batches, the gift stock rows, then the
-waiting `order_bonuses` rows (`ORDER BY id FOR UPDATE`). Returning stock and
+layer at the end: the order, its batches, the gift rows (by gift id), then
+the waiting `order_bonuses` rows (`ORDER BY id FOR UPDATE`). Returning stock and
 restocking gifts lock in that order; handing a gift to a waiting unit only
 changes that unit's own row, never its order row; leaving the line locks just
 that one row, and a pickup locks its order and then its own rows. Nobody
@@ -453,16 +465,24 @@ line of defence in the database.
 
 ## Gift waitlist
 
-When a combo's bonus gifts have run out, the combo can still be ordered; the
-checkout asks whether to wait for a gift. The place in line is the order's
-own row in `order_bonuses` (migration 007): `included` = it has a gift,
-`waiting` = it waits (a `CHECK` makes sure a row never does both), and the
-line of a combo is its waiting rows by `id`, oldest first. `ahead` is how
-many waiting rows of the same combo have a smaller `id` (a read-only count).
+A gift is a row of its own in `gifts` (migration 008): a name, a stock and a
+restock rule. A combo links gifts in `combo_gifts`, each with a quantity, the
+way it links its items; combos that link the same gift (the Hero Set and the
+Snack Set both come with the Hero sticker) take from one stock and wait in
+one line.
+
+When a gift has run out, the combo can still be ordered; the checkout asks
+whether to wait for it. Each row of `order_bonuses` is one gift for one combo
+unit (a combo with 2 × Badge and 1 × Sticker has three rows per unit), and it
+is that gift's place in line: `included` = it has the gift, `waiting` = it
+waits (a `CHECK` makes sure a row never does both). The line of a gift is its
+waiting rows by `id`, oldest first, whichever combo they came from. `ahead`
+is how many waiting rows of the same gift have a smaller `id` (a read-only
+count).
 
 - **A gift comes back** (a cancel, a failed or expired payment):
   `return_stock()` gives it back as before (`give_back()` is unchanged) and,
-  in the same transaction, hands it to the first waiting unit of that combo
+  in the same transaction, hands it to the first row waiting for that gift
   (`hand_out_gifts()`): that row becomes `included`, so the gift is simply
   part of that order, with no claiming and no extra payment. Only if nobody
   waits does the gift reach stock.
@@ -470,10 +490,10 @@ many waiting rows of the same combo have a smaller `id` (a read-only count).
   **picked up**: its units leave the line. A gift already handed to it goes
   back like any other gift, to the next in line.
 - **Staff restock** (now, or a scheduled release coming due) follows one rule,
-  `restock_gifts()`, chosen per combo when it is created
-  (`clearWaitlistOnRestock`, default false): the waiting units get the new
-  gifts first and the rest go to stock; or, for a combo that clears its line,
-  every waiting unit leaves the line and all the gifts go to stock, for later
+  `restock_gifts()`, chosen per gift when it is created
+  (`clearWaitlistOnRestock`, default false): the waiting rows get the new
+  gifts first and the rest go to stock; or, for a gift that clears its line,
+  every waiting row leaves the line and all the gifts go to stock, for later
   orders.
 - **Leaving**: `DELETE /waitlist/{id}` stops waiting; a gift that came first
   stays with the order.
@@ -486,7 +506,11 @@ many waiting rows of the same combo have a smaller `id` (a read-only count).
 The earlier waitlist for sold-out single items (a unit held for 10 minutes
 and claimed as a separate order) was withdrawn: its routes, its error codes
 and its table (dropped in migration 007, the contract step after the gift
-waitlist was added).
+waitlist was added). Likewise the per-combo gift count, `bonus_gifts`, was
+moved into `gifts` and dropped in migration 008, in the same commit as the
+code that stopped using it; the menu still reports `bonusRemaining` (how many
+more units come with all their gifts) and `bonusAvailable`, so Milestone
+clients see the same fields.
 
 ## Payments: outbox, worker and MockPay
 
@@ -536,18 +560,19 @@ waitlist was added).
   `CANCELLED`; `PAID` → `CANCELLED`; cancelled, expired or failed orders that
   still hold a charge → `REFUNDED`.
 
-## Scheduled bonus gifts
+## Scheduled gift stock
 
-Gifts have no batches of their own: staff add them, now or at a set time
-(`releaseAt`). A scheduled release is a row in `bonus_gift_releases`; every
+Gifts have no batches of their own: staff add stock to a gift, now or at a
+set time (`releaseAt`). A scheduled release is a row in `bonus_gift_releases`
+for one gift; every
 round the payment worker finds the due ones and, for each, in one
 transaction marks it released (`UPDATE ... WHERE released_at IS NULL`, so a
 second worker changes nothing) and adds its gifts by the same rule as a
-staff top-up (to the gift waitlist first, or clearing it; the gift stock row
-is locked while it does). If the worker is late the gifts only appear later;
-they are never added twice. A combo's
-`nextRelease` is its next gift release, so a combo card never suggests that
-its gifts come back with its items' next batch.
+staff top-up (to the gift's waitlist first, or clearing it; the gift row is
+locked while it does). If the worker is late the gifts only appear later;
+they are never added twice. A combo's `nextRelease` is the next release of
+one of its gifts, so a combo card never suggests that its gifts come back
+with its items' next batch.
 
 ## Logs
 

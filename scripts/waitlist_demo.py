@@ -1,10 +1,13 @@
-# Gift waitlist demo: a bonus gift that comes back goes straight to the first
-# order waiting for one, never back to stock.
+# Gift waitlist demo: the Hero Set and the Snack Set both come with the Hero
+# sticker, so they share its stock and its waitlist. A sticker that comes
+# back goes to whoever has waited longest, whichever combo they ordered,
+# never back to stock.
 #
-#   alice takes every Hero Set gift -> bob orders a Hero Set and waits for a
-#   gift -> alice cancels one order -> bob's order now includes the gift,
-#   stock is still 0 -> bob's order is paid -> the staff pickup queue says
-#   "Give 1 bonus gift"
+#   alice takes all 3 stickers with three Hero Sets -> bob orders a Snack Set
+#   and waits -> alice orders another Hero Set and waits behind him -> alice
+#   cancels one of her first orders -> the sticker goes to bob, who queued
+#   first -> staff add one sticker -> it goes to alice's waiting order ->
+#   bob's order is paid and the staff pickup queue says "Give Hero sticker"
 #
 # Needs the API and MockPay running (start.bat). It runs a payment worker in
 # this script, so it works with or without the "Payment worker" window.
@@ -42,38 +45,37 @@ def show(label, value):
     print(f"  {label:<16}: {value}")
 
 
-def hero_set():
+def stickers():
+    """The Hero sticker as the menu shows it (the same on both combos)."""
     menu = {i["id"]: i for i in httpx.get(f"{API}/menu").json()["items"]}
-    return menu["combo-hero-set"]
+    hero, snack = (menu[c]["gifts"][0] for c in ("combo-hero-set", "combo-snack-set"))
+    assert hero == snack                                  # one stock, one line
+    return f"{hero['remaining']} in stock, {hero['waiting']} waiting"
 
 
-def gifts():
-    combo = hero_set()
-    return f"{combo['bonusRemaining']} in stock, {combo['giftWaitlistLength']} waiting"
-
-
-def order(who, wait=False):
-    line = {"itemId": "combo-hero-set", "qty": 1, **({"waitForGift": True} if wait else {})}
+def order(who, combo, wait=False):
+    line = {"itemId": combo, "qty": 1, **({"waitForGift": True} if wait else {})}
     return httpx.post(f"{API}/orders", json={"lines": [line]},
                       headers={**who, "Idempotency-Key": str(uuid.uuid4())}).json()
 
 
 def gift_state(bonus):
+    name = bonus["giftName"]
     if bonus["included"]:
-        return "Included"
+        return f"{name} included"
     if bonus["waiting"]:
-        return f"On the waitlist, {bonus['ahead']} ahead"
-    return "Ran out"
+        return f"{name}: on the waitlist, {bonus['ahead']} ahead"
+    return f"{name} ran out"
 
 
-def bobs_gift(order_id):
-    return gift_state(httpx.get(f"{API}/orders/{order_id}", headers=BOB).json()["bonus"][0])
+def gift_of(who, order_id):
+    return gift_state(httpx.get(f"{API}/orders/{order_id}", headers=who).json()["bonus"][0])
 
 
-def wait_for_payment(order_id):
+def wait_for_payment(who, order_id):
     for _ in range(100):
         worker.run_once()
-        status = httpx.get(f"{API}/orders/{order_id}", headers=BOB).json()["status"]
+        status = httpx.get(f"{API}/orders/{order_id}", headers=who).json()["status"]
         if status != "PENDING_PAYMENT":
             return status
         time.sleep(0.2)
@@ -87,23 +89,35 @@ if __name__ == "__main__":
     ALICE, BOB, STAFF = login("alice"), login("bob"), login("staff")
     print(f"Demo data reset. API {API}\n")
 
-    print("1. Alice buys three Hero Sets and takes every bonus gift")
-    alice_orders = [order(ALICE)["orderId"] for _ in range(3)]
-    show("Hero Set gifts", gifts())
+    print("1. Alice buys three Hero Sets and takes every Hero sticker")
+    alice_orders = [order(ALICE, "combo-hero-set")["orderId"] for _ in range(3)]
+    show("Hero sticker", stickers())
 
-    print("2. Bob orders a Hero Set and joins the gift waitlist")
-    bob_order = order(BOB, wait=True)
+    print("2. Bob orders a Snack Set and joins the sticker's waitlist")
+    bob_order = order(BOB, "combo-snack-set", wait=True)
     show("bob's gift", gift_state(bob_order["bonus"][0]))
-    show("Hero Set gifts", gifts())
 
-    print("3. Alice cancels one order")
+    print("3. Alice orders another Hero Set and waits too, behind bob")
+    alice_waits = order(ALICE, "combo-hero-set", wait=True)
+    show("alice's gift", gift_state(alice_waits["bonus"][0]))
+    show("Hero sticker", f"{stickers()}  (one line for both combos)")
+
+    print("4. Alice cancels one of her first Hero Sets")
     httpx.post(f"{API}/orders/{alice_orders[0]}/cancel", headers=ALICE)
-    show("bob's gift", f"{bobs_gift(bob_order['orderId'])}  (the returned gift went to his order)")
-    show("Hero Set gifts", f"{gifts()}  (it never went back to stock)")
+    show("bob's gift", f"{gift_of(BOB, bob_order['orderId'])}  (he queued first)")
+    show("alice's gift", gift_of(ALICE, alice_waits["orderId"]))
+    show("Hero sticker", f"{stickers()}  (it never went back to stock)")
 
-    print("4. Bob's order is paid and reaches the kitchen")
-    show("bob's order", wait_for_payment(bob_order["orderId"]))
+    print("5. Staff add one Hero sticker")
+    stock = httpx.post(f"{API}/gifts/gift-hero-sticker/stock", json={"quantity": 1},
+                       headers=STAFF).json()
+    show("restock", f"{stock['toWaitlist']} to the waitlist, {stock['toStock']} to stock")
+    show("alice's gift", gift_of(ALICE, alice_waits["orderId"]))
+    show("Hero sticker", stickers())
+
+    print("6. Bob's order is paid and reaches the kitchen")
+    show("bob's order", wait_for_payment(BOB, bob_order["orderId"]))
     queue = httpx.get(f"{API}/staff/orders", headers=STAFF).json()["orders"]
     mine = next(o for o in queue if o["orderId"] == bob_order["orderId"])
-    to_give = sum(b["included"] for b in mine["bonus"])
-    show("staff queue", f"{mine['customer']}: 1 Hero Set -- Give {to_give} bonus gift")
+    give = ", ".join(b["giftName"] for b in mine["bonus"] if b["included"])
+    show("staff queue", f"{mine['customer']}: 1 Snack Set -- Give {give}")
