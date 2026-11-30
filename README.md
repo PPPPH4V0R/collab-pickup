@@ -417,8 +417,8 @@ report are expected: random usernames get 401 and Alice gets 403 on the
 staff-only routes; most generated order lines name items that are not on
 the menu (422 `UNKNOWN_ITEM`), because the menu is data, not part of the schema;
 and random order and waitlist ids are not found (404).
-The routes were also fuzzed once with a staff token (2026-11-30: 20 operations,
-1412 cases, no 5xx, every response matched the contract). That run is not
+The routes were also fuzzed once with a staff token (2026-11-30: 25 operations,
+2101 cases, no 5xx, every response matched the contract). That run is not
 saved: it adds many items, batches and rules to the database (reset with `seed.py`).
 
 ## Error model
