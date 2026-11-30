@@ -310,6 +310,14 @@ input[type="checkbox"] { width: auto; margin: 0 6px 0 0; vertical-align: middle;
 label.check { font-weight: 500; }
 
 .components { display: grid; gap: 8px; margin-bottom: 8px; }
+.slot-row { border: 1px solid var(--border); border-radius: 8px; padding: 8px; display: grid; gap: 8px; }
+.slot-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.slot-options { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 0.9rem; }
+.slot-options label { font-weight: 400; }
+.row-actions { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
+tr.is-hidden td { color: var(--muted); }
+.dialog-actions { display: grid; gap: 8px; margin-top: 14px; }
+#combo-cancel { margin-top: 8px; }
 .component-row { display: grid; grid-template-columns: minmax(0, 1fr) 72px auto; gap: 8px; align-items: center; }
 
 /* ---------- login ---------- */

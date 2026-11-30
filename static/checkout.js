@@ -8,8 +8,7 @@ const cartChoices = JSON.parse(sessionStorage.getItem("cartChoices") || "{}");
 const resultBox = document.getElementById("result");
 
 function itemName(itemId) {
-  const item = menu.find(i => i.id === itemId);
-  return item ? item.name : itemId;
+  return nameOf(itemId);
 }
 
 // ---------- the summary ----------
@@ -17,6 +16,14 @@ function itemName(itemId) {
 async function showSummary() {
   const r = await api("GET", "/menu");
   menu = r.data.items;
+  rememberNames(menu);
+  // An item hidden since it was put in the cart can no longer be ordered.
+  Object.keys(cart).filter(id => !menu.some(i => i.id === id)).forEach(id => {
+    delete cart[id];
+    delete cartChoices[id];
+  });
+  sessionStorage.setItem("cart", JSON.stringify(cart));
+  sessionStorage.setItem("cartChoices", JSON.stringify(cartChoices));
   const ids = Object.keys(cart);
   if (ids.length === 0) {
     location.href = "/customer";

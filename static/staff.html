@@ -54,7 +54,7 @@
         <table>
           <thead>
             <tr><th>Item</th><th>Type</th><th class="num">Price</th><th class="num">Limit</th>
-                <th class="num">On sale</th><th class="num">Gifts</th></tr>
+                <th class="num">On sale</th><th class="num">Gifts</th><th></th></tr>
           </thead>
           <tbody id="inventory"></tbody>
         </table>
@@ -177,7 +177,7 @@
     </section>
 
     <section class="card">
-      <h2>New combo</h2>
+      <h2 id="combo-title">New combo</h2>
       <form id="combo-form" class="form">
         <div class="field">
           <label for="combo-name">Name</label>
@@ -197,15 +197,30 @@
           <button type="button" class="secondary small" id="add-component">+ Add item</button>
         </div>
         <div class="field">
+          <label>Choices</label>
+          <div id="slot-rows" class="components"></div>
+          <button type="button" class="secondary small" id="add-slot">+ Add choice</button>
+        </div>
+        <div class="field">
           <label>Gifts</label>
           <div id="combo-gift-rows" class="components"></div>
           <button type="button" class="secondary small" id="add-combo-gift">+ Add gift</button>
         </div>
-        <button class="block">Add combo</button>
+        <button class="block" id="combo-save">Add combo</button>
+        <button type="button" class="secondary block hidden" id="combo-cancel">Cancel</button>
       </form>
     </section>
   </div>
 </main>
+
+<div class="modal hidden" id="hide-dialog" role="dialog" aria-modal="true"
+     aria-labelledby="hide-dialog-title">
+  <div class="card modal-card">
+    <h2 id="hide-dialog-title"></h2>
+    <p id="hide-dialog-text"></p>
+    <div class="dialog-actions" id="hide-dialog-actions"></div>
+  </div>
+</div>
 
 <script src="/static/api.js"></script>
 <script src="/static/staff.js"></script>

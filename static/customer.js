@@ -9,8 +9,7 @@ let cartChoices = JSON.parse(sessionStorage.getItem("cartChoices") || "{}");
 const resultBox = document.getElementById("result");
 
 function itemName(itemId) {
-  const item = menu.find(i => i.id === itemId);
-  return item ? item.name : itemId;
+  return nameOf(itemId);
 }
 
 // ---------- menu ----------
@@ -18,8 +17,19 @@ function itemName(itemId) {
 async function loadMenu() {
   const r = await api("GET", "/menu");
   menu = r.data.items;
+  rememberNames(menu);
+  dropWhatLeftTheMenu();
   renderMenu();
   renderCart();
+}
+
+// An item hidden since it was put in the cart can no longer be ordered.
+function dropWhatLeftTheMenu() {
+  Object.keys(cart).filter(id => !menu.some(i => i.id === id)).forEach(id => {
+    delete cart[id];
+    delete cartChoices[id];
+  });
+  saveCart();
 }
 
 // "Next batch: 2:00 p.m. · 01:23:45"; the countdown ticks every second.
@@ -207,6 +217,7 @@ let orders = [];           // from GET /orders
 async function loadOrders() {
   const r = await api("GET", "/orders");
   orders = r.data.orders;
+  rememberLineNames(orders);
   document.getElementById("orders").innerHTML = orders.length === 0
     ? `<div class="card empty">No orders yet.</div>`
     : orders.map(orderCard).join("");

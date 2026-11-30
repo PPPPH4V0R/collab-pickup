@@ -72,6 +72,30 @@ function choiceText(choices, nameOf) {
   return Object.values(choices || {}).map(id => ` · ${esc(nameOf(id))}`).join("");
 }
 
+// Item names. A hidden item is not on the menu, but it can still be part of
+// a combo or of an old order, which carry its name: remember those too.
+const knownNames = {};
+
+function rememberNames(items) {
+  items.forEach(i => {
+    knownNames[i.id] = i.name;
+    (i.components || []).forEach(c => { if (c.name) knownNames[c.itemId] = c.name; });
+    (i.choices || []).forEach(c =>
+      (c.optionNames || []).forEach((name, k) => knownNames[c.options[k]] = name));
+  });
+}
+
+function rememberLineNames(orders) {
+  orders.forEach(o => o.lines.forEach(l => {
+    if (l.name) knownNames[l.itemId] = l.name;
+    Object.entries(l.choiceNames || {}).forEach(([slot, name]) => knownNames[l.choices[slot]] = name);
+  }));
+}
+
+function nameOf(itemId) {
+  return knownNames[itemId] || itemId;
+}
+
 // A combo's gifts, by name: "Hero sticker", "2 × Badge and Hero sticker".
 function giftNames(gifts) {
   const names = gifts.map(g => (g.qty > 1 ? `${g.qty} × ` : "") + esc(g.name));
