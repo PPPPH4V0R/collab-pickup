@@ -26,13 +26,24 @@
       <dt>Ready around</dt><dd id="ready-at"></dd>
       <dt>Pickup name</dt><dd id="pickup-name"></dd>
       <dt>Payment</dt><dd>MockPay test card</dd>
-      <dt class="held hidden">Held for you until</dt><dd class="held hidden" id="held-until"></dd>
     </dl>
     <div class="cart-actions">
       <button id="place">Place order</button>
       <button class="secondary" id="back">Back to menu</button>
     </div>
   </section>
+
+  <div class="modal hidden" id="gift-dialog" role="dialog" aria-modal="true"
+       aria-labelledby="gift-dialog-title">
+    <div class="card modal-card">
+      <h2 id="gift-dialog-title">Join the gift waitlist?</h2>
+      <div id="gift-dialog-text"></div>
+      <div class="cart-actions">
+        <button id="join-waitlist">Join the waitlist</button>
+        <button class="secondary" id="no-waitlist">No thanks</button>
+      </div>
+    </div>
+  </div>
 
   <section class="card hidden" id="payment">
     <h2 id="payment-title">Processing payment…</h2>

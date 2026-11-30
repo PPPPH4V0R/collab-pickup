@@ -25,7 +25,8 @@ async function loadInventory() {
       <td class="num">${i.perOrderLimit ?? "—"}</td>
       <td class="num">${i.available === null ? "—"
             : i.available === 0 ? `<span class="pill err">Sold out</span>` : i.available}</td>
-      <td class="num">${i.kind !== "combo" ? "—" : i.bonusRemaining}${i.nextBonusGifts
+      <td class="num">${i.kind !== "combo" ? "—" : i.bonusRemaining}${i.giftWaitlistLength
+          ? ` · ${i.giftWaitlistLength} waiting` : ""}${i.nextBonusGifts
           ? `<span class="next-gifts muted small">+${i.nextBonusGifts} ${esc(formatWhen(i.nextRelease))}</span>` : ""}</td>
     </tr>`).join("");
   fillSelect("batch-item", menu.filter(i => i.kind === "single" && i.available !== null));
@@ -199,7 +200,9 @@ document.getElementById("gifts-form").addEventListener("submit", event => {
     quantity,
     ...(releaseAt ? { releaseAt: releaseAt.toISOString() } : {}),
   }, c => later ? `${quantity} bonus gifts for ${c.name} arrive ${formatWhen(releaseAt.toISOString())}.`
-                : `${c.name} now has ${c.bonusRemaining} bonus gifts.`);
+         : c.waitlistCleared ? `Waitlist cleared, ${c.toStock} added to stock.`
+         : c.toWaitlist ? `${c.toWaitlist} went to the waitlist, ${c.toStock} added to stock.`
+         : `${c.name} now has ${c.bonusRemaining} bonus gifts.`);
 });
 
 // ---------- new item and new combo ----------
@@ -266,6 +269,7 @@ document.getElementById("combo-form").addEventListener("submit", async event => 
     price: document.getElementById("combo-price").value.trim(),
     components,
     bonusGifts: Number(document.getElementById("combo-gifts").value || 0),
+    clearWaitlistOnRestock: document.getElementById("combo-clear").checked,
   }, c => `${c.name} added with ${c.bonusRemaining} bonus gifts.`);
   if (ok) {
     event.target.reset();

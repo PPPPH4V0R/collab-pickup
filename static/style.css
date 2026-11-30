@@ -247,7 +247,11 @@ label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 4px;
 
 .cart-actions { display: grid; gap: 8px; margin-top: 12px; }
 
-.alert.held { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.gifts { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+.modal { position: fixed; inset: 0; background: rgba(17, 24, 39, 0.45); display: grid;
+         place-items: center; padding: 16px; z-index: 50; }
+.modal-card { max-width: 440px; width: 100%; }
+.modal-card p { margin: 10px 0; line-height: 1.45; }
 
 .rules { list-style: none; margin: 10px 0; padding: 0; }
 .rules li { display: flex; justify-content: space-between; align-items: center; gap: 8px;
