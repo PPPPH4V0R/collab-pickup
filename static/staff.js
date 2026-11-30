@@ -1,6 +1,7 @@
-// Staff site: inventory, release batches, bonus gifts, new items and combos.
+// Staff site: inventory, release batches, gifts, new items and combos.
 
 let menu = [];                     // items from GET /menu
+let gifts = [];                    // gifts from GET /gifts
 const resultBox = document.getElementById("result");
 
 function itemName(itemId) {
@@ -25,12 +26,10 @@ async function loadInventory() {
       <td class="num">${i.perOrderLimit ?? "—"}</td>
       <td class="num">${i.available === null ? "—"
             : i.available === 0 ? `<span class="pill err">Sold out</span>` : i.available}</td>
-      <td class="num">${i.kind !== "combo" ? "—" : i.bonusRemaining}${i.giftWaitlistLength
-          ? ` · ${i.giftWaitlistLength} waiting` : ""}${i.nextBonusGifts
-          ? `<span class="next-gifts muted small">+${i.nextBonusGifts} ${esc(formatWhen(i.nextRelease))}</span>` : ""}</td>
+      <td class="num"><span class="next-gifts">${i.kind === "combo" && i.gifts.length
+          ? giftNames(i.gifts) : "—"}</span></td>
     </tr>`).join("");
   fillSelect("batch-item", menu.filter(i => i.kind === "single" && i.available !== null));
-  fillSelect("gifts-combo", menu.filter(i => i.kind === "combo"));
   document.querySelectorAll("#components select").forEach(s => fillSelect(s, singles()));
 }
 
@@ -48,6 +47,7 @@ function fillSelect(selectOrId, items) {
 
 document.getElementById("refresh").addEventListener("click", () => {
   loadInventory();
+  loadGifts();
   loadAttention();
   loadQueue();
 });
@@ -102,18 +102,26 @@ async function loadQueue() {
     ? `<tr><td colspan="7" class="empty">No orders to prepare.</td></tr>`
     : orders.map(o => {
         const step = QUEUE_STEP[o.status];
-        const gifts = o.bonus.filter(b => b.included).length;
+        const give = giveText(o.bonus);
         return `
       <tr>
         <td>${esc(formatTime(o.createdAt))}</td>
         <td>${esc(o.customer)}</td>
         <td>${o.lines.map(l => `${l.qty} × ${esc(itemName(l.itemId))}${choiceText(l.choices, itemName)}`).join("<br>")}</td>
-        <td>${gifts ? `<span class="pill brand">Give ${gifts} bonus gift${gifts > 1 ? "s" : ""}</span>` : "—"}</td>
+        <td>${give || "—"}</td>
         <td>${esc(formatClock(o.readyBy))}</td>
         <td><span class="pill ${step.pill}">${step.label}</span></td>
         <td><button class="small" data-advance="${esc(o.orderId)}">${step.next}</button></td>
       </tr>`;
       }).join("");
+}
+
+// The gifts to hand over with an order, one pill per gift: "Give 2 × Hero sticker".
+function giveText(bonus) {
+  const count = new Map();
+  bonus.filter(b => b.included).forEach(b => count.set(b.giftName, (count.get(b.giftName) || 0) + 1));
+  return [...count].map(([name, n]) =>
+    `<span class="pill brand">Give ${n > 1 ? `${n} × ` : ""}${esc(name)}</span>`).join("<br>");
 }
 
 document.getElementById("queue").addEventListener("click", async event => {
@@ -151,14 +159,16 @@ async function loadAttention() {
       </tr>`).join("");
 }
 
-// After every staff action: show the result, then refresh the inventory.
+// After every staff action: show the result, then refresh what it may have
+// changed. New gift stock can go straight to waiting orders, so the pickup
+// queue is refreshed too, not only on its next poll.
 async function submit(button, method, path, body, successText) {
   button.disabled = true;
   const r = await api(method, path, { body });
   button.disabled = false;
   if (r.ok) showAlert(resultBox, "ok", successText(r.data));
   else showAlert(resultBox, "err", staffErrorText(r.data));
-  await loadInventory();
+  await Promise.all([loadInventory(), loadGifts(), loadQueue()]);
   resultBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
   return r.ok;
 }
@@ -187,22 +197,55 @@ document.getElementById("batch-form").addEventListener("submit", event => {
           (new Date(b.releaseAt) <= new Date() ? "added and on sale now." : `go on sale ${formatTime(b.releaseAt)}.`));
 });
 
-// ---------- bonus gifts ----------
+// ---------- gifts ----------
+
+async function loadGifts() {
+  const r = await api("GET", "/gifts");
+  gifts = r.data.gifts;
+  document.getElementById("gift-list").innerHTML = gifts.length === 0
+    ? `<li class="muted">No gifts yet.</li>`
+    : gifts.map(g => {
+        const notes = [g.nextQuantity ? `+${g.nextQuantity} ${esc(formatWhen(g.nextRelease))}` : "",
+                       g.clearWaitlistOnRestock ? "restock clears the waitlist" : ""].filter(Boolean);
+        return `
+      <li><span><strong>${esc(g.name)}</strong>${notes.length
+            ? `<br><span class="muted small">${notes.join(" · ")}</span>` : ""}</span>
+        <span><span class="pill ${g.remaining ? "ok" : "err"}">${g.remaining} left</span>${g.waiting
+            ? ` <span class="pill warn">${g.waiting} waiting</span>` : ""}</span></li>`;
+      }).join("");
+  const options = gifts.map(g => ({ id: g.giftId, name: g.name }));
+  fillSelect("gifts-gift", options);
+  document.querySelectorAll(".gift-row select").forEach(s => fillSelect(s, options));
+}
 
 document.getElementById("gifts-form").addEventListener("submit", event => {
   event.preventDefault();
-  const comboId = document.getElementById("gifts-combo").value;
+  const giftId = document.getElementById("gifts-gift").value;
   const quantity = Number(document.getElementById("gifts-quantity").value);
   const local = document.getElementById("gifts-release").value;      // empty = now
   const releaseAt = local ? new Date(local) : null;
   const later = releaseAt && releaseAt > new Date();
-  submit(event.submitter, "POST", `/items/${encodeURIComponent(comboId)}/bonus-gifts`, {
+  submit(event.submitter, "POST", `/gifts/${encodeURIComponent(giftId)}/stock`, {
     quantity,
     ...(releaseAt ? { releaseAt: releaseAt.toISOString() } : {}),
-  }, c => later ? `${quantity} bonus gifts for ${c.name} arrive ${formatWhen(releaseAt.toISOString())}.`
-         : c.waitlistCleared ? `Waitlist cleared, ${c.toStock} added to stock.`
-         : c.toWaitlist ? `${c.toWaitlist} went to the waitlist, ${c.toStock} added to stock.`
-         : `${c.name} now has ${c.bonusRemaining} bonus gifts.`);
+  }, g => later ? `${quantity} × ${g.name} arrive ${formatWhen(releaseAt.toISOString())}.`
+         : g.waitlistCleared ? `${g.name}: waitlist cleared, ${g.toStock} added to stock.`
+         : g.toWaitlist ? `${g.name}: ${g.toWaitlist} went to the waitlist, ${g.toStock} to stock.`
+         : `${g.name}: ${g.remaining} in stock.`);
+});
+
+// A new gift's id comes from its name ("Hero cape" -> "gift-hero-cape").
+document.getElementById("gift-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const name = document.getElementById("gift-name").value.trim();
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 58);
+  const ok = await submit(event.submitter, "POST", "/gifts", {
+    id: `gift-${slug || "x"}`,
+    name,
+    quantity: Number(document.getElementById("gift-quantity").value || 0),
+    clearWaitlistOnRestock: document.getElementById("gift-clear").checked,
+  }, g => `${g.name} added.`);
+  if (ok) event.target.reset();
 });
 
 // ---------- new item and new combo ----------
@@ -256,9 +299,23 @@ function addComponentRow() {
 
 document.getElementById("add-component").addEventListener("click", addComponentRow);
 
+function addComboGiftRow() {
+  const row = document.createElement("div");
+  row.className = "component-row gift-row";
+  row.innerHTML = `
+    <select aria-label="Gift"></select>
+    <input type="number" min="1" max="20" value="1" aria-label="Quantity">
+    <button type="button" class="secondary small" aria-label="Remove">✕</button>`;
+  fillSelect(row.querySelector("select"), gifts.map(g => ({ id: g.giftId, name: g.name })));
+  row.querySelector("button").addEventListener("click", () => row.remove());
+  document.getElementById("combo-gift-rows").appendChild(row);
+}
+
+document.getElementById("add-combo-gift").addEventListener("click", addComboGiftRow);
+
 document.getElementById("combo-form").addEventListener("submit", async event => {
   event.preventDefault();
-  const components = [...document.querySelectorAll(".component-row")].map(row => ({
+  const components = [...document.querySelectorAll("#components .component-row")].map(row => ({
     itemId: row.querySelector("select").value,
     qty: Number(row.querySelector("input").value),
   }));
@@ -268,14 +325,19 @@ document.getElementById("combo-form").addEventListener("submit", async event => 
     kind: "combo",
     price: document.getElementById("combo-price").value.trim(),
     components,
-    bonusGifts: Number(document.getElementById("combo-gifts").value || 0),
-    clearWaitlistOnRestock: document.getElementById("combo-clear").checked,
-  }, c => `${c.name} added with ${c.bonusRemaining} bonus gifts.`);
+    gifts: [...document.querySelectorAll(".gift-row")].map(row => ({
+      giftId: row.querySelector("select").value,
+      qty: Number(row.querySelector("input").value),
+    })),
+  }, c => c.gifts.length ? `${c.name} added, with ${c.gifts.map(g => g.name).join(", ")}.`
+     : `${c.name} added.`);
   if (ok) {
     event.target.reset();
     delete document.getElementById("combo-id").dataset.edited;
     document.getElementById("components").innerHTML = "";
+    document.getElementById("combo-gift-rows").innerHTML = "";
     addComponentRow();
+    if (gifts.length) addComboGiftRow();
   }
 });
 
@@ -287,6 +349,7 @@ if (requireRole("staff", "/staff/login")) {
     addComponentRow();
     loadQueue();                 // after the menu, so item names are known
   });
+  loadGifts().then(() => { if (gifts.length) addComboGiftRow(); });
   loadAttention();
   loadRules();
 }

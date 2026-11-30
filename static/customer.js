@@ -40,17 +40,18 @@ function singleNextBatch(item) {
   return `<div class="next-batch">${nextReleaseText("Next batch", item.nextRelease)}</div>`;
 }
 
-// A combo shows its gift. When the gifts have run out and more are
+// A combo shows its gifts by name. When one has run out and more are
 // scheduled, the same line says when: that is the gifts' own release,
 // never its items' next batch.
 function giftText(item) {
-  if (item.kind !== "combo") return "";
+  const text = item.kind === "combo" ? comboGiftText(item) : "";
+  if (!text) return "";
   if (item.bonusAvailable) {
-    return item.available === 0 ? "" : `<div class="gift ok">Comes with a bonus gift</div>`;
+    return item.available === 0 ? "" : `<div class="gift ok">${text}</div>`;
   }
   const next = item.nextRelease
-    ? `<span class="next-batch"> · ${nextReleaseText("Next gifts", item.nextRelease)}</span>` : "";
-  return `<div class="gift out">Bonus gifts have run out${next}</div>`;
+    ? `<span class="next-batch"> · ${nextReleaseText("More", item.nextRelease)}</span>` : "";
+  return `<div class="gift out">${text}${next}</div>`;
 }
 
 let reloading = false;
@@ -255,7 +256,7 @@ function orderCard(o) {
       <div class="order-body">
         <div><h4>Items</h4><ul>${o.lines.map(l =>
           `<li>${l.qty} × ${esc(itemName(l.itemId))}${choiceText(l.choices, itemName)}</li>`).join("")}</ul></div>
-        ${gift ? `<div><h4>Bonus gift</h4><ul class="gifts">${gift}</ul></div>` : ""}
+        ${gift ? `<div><h4>Gifts</h4><ul class="gifts">${gift}</ul></div>` : ""}
         ${pending ? `<div><h4>Pay by</h4>${esc(formatTime(o.paymentDueBy))}</div>` : ""}
         ${["PENDING_PAYMENT", "PAID", "PREPARING"].includes(o.status)
           ? `<div><h4>Ready around</h4>${esc(formatClock(o.readyBy))}</div>` : ""}
@@ -263,15 +264,17 @@ function orderCard(o) {
     </div>`;
 }
 
-// One line per combo unit: Included, On the waitlist (with Leave), or Ran out.
+// One line per gift: included, on its waitlist (with Leave), or ran out.
 function giftLines(o) {
   const entries = waitlist.filter(e => e.orderId === o.orderId);
   return o.bonus.map(b => {
-    if (b.included) return `<li>Included</li>`;
-    if (!b.waiting) return `<li>Ran out</li>`;
-    const entry = entries.shift();
+    const name = esc(b.giftName || "Gift");
+    if (b.included) return `<li>${name}</li>`;
+    if (!b.waiting) return `<li>${name} · ran out</li>`;
+    const i = entries.findIndex(e => e.giftId === b.giftId);
+    const entry = i < 0 ? null : entries.splice(i, 1)[0];
     const place = b.ahead === 0 ? "you're next" : `${b.ahead} ahead of you`;
-    return `<li>On the waitlist · ${place}` +
+    return `<li>${name} · on the waitlist, ${place}` +
       (entry ? ` <button class="secondary small" data-leave="${esc(entry.entryId)}">Leave</button>` : "") +
       `</li>`;
   }).join("");

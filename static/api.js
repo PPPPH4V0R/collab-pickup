@@ -72,6 +72,29 @@ function choiceText(choices, nameOf) {
   return Object.values(choices || {}).map(id => ` · ${esc(nameOf(id))}`).join("");
 }
 
+// A combo's gifts, by name: "Hero sticker", "2 × Badge and Hero sticker".
+function giftNames(gifts) {
+  const names = gifts.map(g => (g.qty > 1 ? `${g.qty} × ` : "") + esc(g.name));
+  return names.length < 2 ? names.join("")
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+// The gifts of a combo that have run out (fewer left than one unit needs).
+function giftsRunOut(item) {
+  return (item.gifts || []).filter(g => g.remaining < g.qty);
+}
+
+// What a combo line says about its gifts: what it comes with, or what ran out.
+function comboGiftText(item) {
+  const gifts = item.gifts || [];
+  if (gifts.length === 0) return "";
+  if (item.bonusAvailable) return `Comes with ${giftNames(gifts)}`;
+  const out = giftsRunOut(item);
+  const left = gifts.filter(g => !out.includes(g));
+  return (left.length ? `Comes with ${giftNames(left)} · ` : "") +
+    `${giftNames(out)} ${out.length === 1 && out[0].qty === 1 ? "has" : "have"} run out`;
+}
+
 // Text from the server goes through esc() before it is put into HTML.
 function esc(value) {
   return String(value).replace(/[&<>"']/g,

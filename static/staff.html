@@ -36,7 +36,7 @@
     <div class="table-wrap">
       <table>
         <thead>
-          <tr><th>Placed</th><th>Customer</th><th>Items</th><th>Bonus gift</th>
+          <tr><th>Placed</th><th>Customer</th><th>Items</th><th>Gifts</th>
               <th>Ready by</th><th>Status</th><th></th></tr>
         </thead>
         <tbody id="queue"></tbody>
@@ -82,11 +82,12 @@
       </section>
 
       <section class="card">
-        <h2>Add bonus gifts</h2>
+        <h2>Gifts</h2>
+        <ul class="rules" id="gift-list"></ul>
         <form id="gifts-form" class="form">
           <div class="field">
-            <label for="gifts-combo">Combo</label>
-            <select id="gifts-combo" required></select>
+            <label for="gifts-gift">Gift</label>
+            <select id="gifts-gift" required></select>
           </div>
           <div class="field">
             <label for="gifts-quantity">Quantity</label>
@@ -96,7 +97,25 @@
             <label for="gifts-release">Release at</label>
             <input id="gifts-release" type="datetime-local">
           </div>
-          <button class="block">Add gifts</button>
+          <button class="block">Add stock</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2>New gift</h2>
+        <form id="gift-form" class="form">
+          <div class="field">
+            <label for="gift-name">Name</label>
+            <input id="gift-name" maxlength="80" required>
+          </div>
+          <div class="field">
+            <label for="gift-quantity">In stock</label>
+            <input id="gift-quantity" type="number" min="0" max="1000" value="0" required>
+          </div>
+          <div class="field">
+            <label class="check"><input id="gift-clear" type="checkbox"> A restock clears its waitlist</label>
+          </div>
+          <button class="block">Add gift</button>
         </form>
       </section>
 
@@ -178,11 +197,9 @@
           <button type="button" class="secondary small" id="add-component">+ Add item</button>
         </div>
         <div class="field">
-          <label for="combo-gifts">Bonus gifts</label>
-          <input id="combo-gifts" type="number" min="0" max="1000" value="0">
-        </div>
-        <div class="field">
-          <label class="check"><input id="combo-clear" type="checkbox"> Clear the gift waitlist when gifts are restocked</label>
+          <label>Gifts</label>
+          <div id="combo-gift-rows" class="components"></div>
+          <button type="button" class="secondary small" id="add-combo-gift">+ Add gift</button>
         </div>
         <button class="block">Add combo</button>
       </form>

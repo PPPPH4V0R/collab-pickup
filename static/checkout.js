@@ -27,9 +27,8 @@ async function showSummary() {
     const item = menu.find(i => i.id === id) || { name: id, price: "0", kind: "single" };
     const lineTotal = Number(item.price) * cart[id];
     total += lineTotal;
-    const gift = item.kind !== "combo" ? ""
-      : item.bonusAvailable ? `<div class="gift ok">Comes with a bonus gift</div>`
-      : `<div class="gift out">Bonus gifts have run out</div>`;
+    const text = item.kind === "combo" ? comboGiftText(item) : "";
+    const gift = !text ? "" : `<div class="gift ${item.bonusAvailable ? "ok" : "out"}">${text}</div>`;
     return `<li><span>${cart[id]} × ${esc(item.name)}${choiceText(cartChoices[id], itemName)}${gift}</span>` +
            `<span>$${lineTotal.toFixed(2)}</span></li>`;
   }).join("");
@@ -47,10 +46,11 @@ document.getElementById("to-orders").addEventListener("click", () => location.hr
 // network error resends the same request and can never place two orders.
 const idempotencyKey = newIdempotencyKey();
 
-// Combos in the cart whose bonus gifts have run out.
+// Combos in the cart that have run out of one of their gifts.
 function giftlessCombos() {
   return Object.keys(cart).map(id => menu.find(i => i.id === id))
-    .filter(item => item && item.kind === "combo" && !item.bonusAvailable);
+    .filter(item => item && item.kind === "combo" && !item.bonusAvailable
+            && giftsRunOut(item).length > 0);
 }
 
 document.getElementById("place").addEventListener("click", () => {
@@ -59,18 +59,20 @@ document.getElementById("place").addEventListener("click", () => {
   else askAboutWaitlist(combos);
 });
 
-// Before ordering a combo without a gift: offer the gift waitlist.
+// Before ordering a combo that ran out of a gift: offer that gift's
+// waitlist. One paragraph per gift, however many combos in the cart come
+// with it: they all share its stock and its line.
 function askAboutWaitlist(combos) {
-  document.getElementById("gift-dialog-text").innerHTML = combos.map(c => {
-    const n = c.giftWaitlistLength;
-    const ahead = n === 0 ? "Nobody is waiting yet."
-      : `${n} ${n === 1 ? "person is" : "people are"} ahead of you.`;
-    const restock = c.waitlistClearedOnRestock
-      ? "When the shop restocks gifts, this waitlist is cleared and the new gifts go to later orders."
-      : "When the shop restocks gifts, they go to the waitlist first.";
-    return `<p><strong>${esc(c.name)}</strong>: the bonus gifts have run out. ${ahead}
-      When someone cancels, returned gifts go to the waitlist in order. ${restock}</p>`;
-  }).join("");
+  const gifts = new Map();
+  combos.forEach(c => giftsRunOut(c).forEach(g => gifts.set(g.giftId, g)));
+  document.getElementById("gift-dialog-text").innerHTML = [...gifts.values()].map(g => {
+    const ahead = g.waiting === 0 ? "Nobody is waiting yet."
+      : `${g.waiting} ${g.waiting === 1 ? "person is" : "people are"} ahead of you.`;
+    const restock = g.clearedOnRestock
+      ? "A restock clears this waitlist."
+      : "Restocks go to the waitlist first.";
+    return `<p><strong>${esc(g.name)}</strong> has run out. ${ahead} ${restock}</p>`;
+  }).join("") + `<p class="muted">Gifts from cancelled orders go to the waitlist in order.</p>`;
   document.getElementById("gift-dialog").classList.remove("hidden");
 }
 
