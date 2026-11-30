@@ -2,7 +2,9 @@
 # first, so each run starts from the same state.
 # Run: python seed.py
 #      python seed.py --if-empty   (only when there are no users yet; used by
-#                                   the container, so a restart keeps the data)
+#                                   the container, so a restart keeps the data;
+#                                   otherwise it only resets the demo users'
+#                                   password to DEMO_PASSWORD)
 import os
 import sys
 from sqlalchemy import create_engine, text
@@ -98,10 +100,21 @@ def has_users(engine):
         return conn.execute(text("SELECT EXISTS (SELECT 1 FROM users)")).scalar()
 
 
+def set_demo_passwords(engine):
+    # Keeps the demo users' password equal to DEMO_PASSWORD, so changing it
+    # on a running deployment takes effect at the next start.
+    with engine.begin() as conn:
+        for user_id, _, _ in USERS:
+            conn.execute(text("UPDATE users SET password_hash = :h WHERE id = :id"),
+                         {"h": hash_password(DEMO_PASSWORD), "id": user_id})
+
+
 if __name__ == "__main__":
     engine = create_engine(settings.database_url)
     if "--if-empty" in sys.argv and has_users(engine):
-        print("Demo data: the database already has data, left as it is.")
+        set_demo_passwords(engine)
+        print("Demo data: the database already has data, left as it is "
+              "(demo users' password set from DEMO_PASSWORD).")
         sys.exit(0)
     reset(engine)
     print("Demo data loaded: users alice, bob (customers) and staff; Lemonade; "

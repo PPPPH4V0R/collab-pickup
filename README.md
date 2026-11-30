@@ -302,7 +302,8 @@ http://127.0.0.1:8000/staff. The demo scripts and tests run the same way
 
 `Dockerfile` builds one image with the API, the payment worker and MockPay;
 `deploy/start.sh` applies new migrations, loads the demo data only into an
-empty database (a restart keeps the orders), then starts the three processes.
+empty database (a restart keeps the orders; it only sets the demo users'
+password again from `DEMO_PASSWORD`), then starts the three processes.
 If any of them stops, the container stops and the platform restarts it.
 PostgreSQL runs outside the image. Settings come from the environment:
 `DATABASE_URL`, `JWT_SECRET`, and optionally `DEMO_PASSWORD` (the demo users'
