@@ -11,6 +11,10 @@ class DuplicateRequest(Exception):
     Our transaction is rolled back; the caller replays the winner's outcome."""
 
 
+class DuplicateGift(Exception):
+    """A new combo's own gift id is taken already; nothing is inserted."""
+
+
 class Repository(ABC):
     @abstractmethod
     def unit_of_work(self):
@@ -78,29 +82,39 @@ class UnitOfWork(ABC):
         """These batches, locked, in the same order: {batch_id: Batch}."""
 
     @abstractmethod
-    def load_bonus_stock(self, combo_ids, lock):
-        """Bonus gift counts by combo_id order: {combo_id: BonusStock}."""
+    def load_gifts(self, gift_ids, lock):
+        """These gifts, locked in gift_id order when lock=True (always after
+        the batch rows): {gift_id: Gift}."""
 
     @abstractmethod
-    def save_stock(self, batches, bonus_stocks):
-        """Write back the remaining counts."""
+    def list_gifts(self):
+        """Every gift, by id."""
+
+    @abstractmethod
+    def add_gift(self, gift):
+        """Insert a gift; returns False (and inserts nothing) if the id is
+        already taken, also by a concurrent transaction."""
+
+    @abstractmethod
+    def save_stock(self, batches, gifts):
+        """Write back the remaining counts of these batches and gifts."""
 
     @abstractmethod
     def add_batch(self, batch): ...
 
     @abstractmethod
-    def add_item(self, item, bonus_stock):
-        """Insert a menu item, its combo components and (for a combo) its gift
-        row. Returns False (and inserts nothing) if the id is already taken,
-        also by a concurrent transaction."""
+    def add_item(self, item, own_gift):
+        """Insert a menu item, its combo components, its links to gifts and
+        (for a combo given a gift of its own) that gift. Returns False (and
+        inserts nothing) if the id is already taken, also concurrently."""
 
     @abstractmethod
     def add_bonus_release(self, release):
         """Save a scheduled BonusRelease (sets release.id)."""
 
     @abstractmethod
-    def pending_bonus_releases(self, combo_ids):
-        """Releases of these combos not made yet, earliest first."""
+    def pending_bonus_releases(self, gift_ids):
+        """Releases of these gifts not made yet, earliest first."""
 
     @abstractmethod
     def due_bonus_release_ids(self, now):
@@ -186,9 +200,9 @@ class UnitOfWork(ABC):
     # ---------- the gift waitlist: Bonus rows that wait for a gift ----------
 
     @abstractmethod
-    def lock_waiting_bonuses(self, combo_ids):
-        """The units of these combos waiting for a gift, locked, by id (the
-        order of the line). Always locked after the gift stock rows."""
+    def lock_waiting_bonuses(self, gift_ids):
+        """The rows waiting for these gifts, locked, by id (the order of each
+        gift's line). Always locked after the gift rows."""
 
     @abstractmethod
     def lock_order_bonuses(self, order_id):
@@ -200,11 +214,11 @@ class UnitOfWork(ABC):
 
     @abstractmethod
     def waiting_ahead(self, bonus_ids):
-        """{bonus id: how many units of the same combo wait ahead of it}."""
+        """{bonus id: how many rows wait ahead of it for the same gift}."""
 
     @abstractmethod
-    def waitlist_lengths(self, combo_ids):
-        """{combo id: how many units wait for its gift}."""
+    def waitlist_lengths(self, gift_ids):
+        """{gift id: how many rows wait for it}."""
 
     @abstractmethod
     def list_waiting(self, user_id):

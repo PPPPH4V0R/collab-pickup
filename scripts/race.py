@@ -62,7 +62,7 @@ def run(mode):
                          " WHERE batch_id = 'b-burger-1'")
     remaining = count("SELECT remaining FROM batches WHERE id = 'b-burger-1'")
     gifts_given = count("SELECT COUNT(*) FROM order_bonuses WHERE included")
-    gifts_left = count("SELECT remaining FROM bonus_gifts WHERE combo_id = 'combo-hero-set'")
+    gifts_left = count("SELECT remaining FROM gifts WHERE id = 'gift-hero-sticker'")
     combos_sold = count("SELECT COUNT(*) FROM order_bonuses")
 
     print(f"  orders placed : {placed}   SOLD_OUT: {sold_out}   (elapsed {elapsed:.1f}s)")

@@ -3,7 +3,8 @@
 # Run from the project root: python -m pytest -q tests/test_domain.py
 from datetime import datetime, timedelta, timezone
 import pytest
-from app.domain import (Batch, BonusStock, Item, Order, BatchNotAllowed, InvalidItem,
+from app.domain import (Batch, Gift, Item, Order, ComboGiftAmbiguous, only_gift,
+                        units_with_gifts, BatchNotAllowed, InvalidItem,
                         InvalidTransition, NotACombo, OrderNotAdvanceable, OrderNotCancellable, PerOrderLimit,
                         SoldOut, UnknownItem, available, charge_for, check_per_order_limits,
                         check_takes_bonus_gifts, give_back, new_batch, new_menu_item, next_release, schedule_bonus_gifts, BonusRelease,
@@ -13,12 +14,13 @@ from app.domain import (Batch, BonusStock, Item, Order, BatchNotAllowed, Invalid
 NOW = datetime(2026, 11, 13, 12, 0, tzinfo=timezone.utc)
 
 # The demo menu: burger (limited, max 2 per order), soda (limited), fries (unlimited),
-# and the Hero Set combo = 1 burger + 1 soda.
+# and the Hero Set combo = 1 burger + 1 soda, with a sticker as its gift.
 ITEMS = {
     "burger": Item("burger", "Hero Burger", "single", "14.00", True, 2),
     "soda": Item("soda", "Blue Soda", "single", "5.50", True, None),
     "fries": Item("fries", "Fries", "single", "4.50", False, None),
-    "set": Item("set", "Hero Set", "combo", "19.00", False, None, {"burger": 1, "soda": 1}),
+    "set": Item("set", "Hero Set", "combo", "19.00", False, None, {"burger": 1, "soda": 1},
+                gifts={"sticker": 1}),
 }
 
 
@@ -75,10 +77,10 @@ def test_units_can_span_two_batches():
 def test_sold_out_leaves_all_stock_untouched():
     burgers = Batch("b1", "burger", NOW, 10, 5)
     sodas = Batch("s1", "soda", NOW, 10, 0)
-    gifts = {"set": BonusStock("set", 3)}
+    gifts = {"sticker": Gift("sticker", "Sticker", 3)}
     with pytest.raises(SoldOut):
         order([("set", 1)], [burgers, sodas], gifts)
-    assert (burgers.remaining, sodas.remaining, gifts["set"].remaining) == (5, 0, 3)
+    assert (burgers.remaining, sodas.remaining, gifts["sticker"].remaining) == (5, 0, 3)
 
 
 def test_limited_item_with_no_released_batch_is_sold_out():
@@ -102,15 +104,15 @@ def test_new_order_waits_for_payment_and_has_a_total():
 # ---------- bonus gifts ----------
 
 def test_combo_gets_a_gift_while_gifts_last():
-    gifts = {"set": BonusStock("set", 3)}
+    gifts = {"sticker": Gift("sticker", "Sticker", 3)}
     placed = order([("set", 1)], [Batch("b1", "burger", NOW, 10, 10),
                                   Batch("s1", "soda", NOW, 10, 10)], gifts)
     assert [b.included for b in placed.bonuses] == [True]
-    assert gifts["set"].remaining == 2
+    assert gifts["sticker"].remaining == 2
 
 
 def test_combo_still_sells_when_gifts_run_out():
-    gifts = {"set": BonusStock("set", 0)}
+    gifts = {"sticker": Gift("sticker", "Sticker", 0)}
     placed = order([("set", 1)], [Batch("b1", "burger", NOW, 10, 10),
                                   Batch("s1", "soda", NOW, 10, 10)], gifts)
     assert [b.included for b in placed.bonuses] == [False]
@@ -118,22 +120,22 @@ def test_combo_still_sells_when_gifts_run_out():
 
 
 def test_gifts_are_given_one_per_combo_unit():
-    gifts = {"set": BonusStock("set", 1)}
+    gifts = {"sticker": Gift("sticker", "Sticker", 1)}
     placed = order([("set", 2)], [Batch("b1", "burger", NOW, 10, 10),
                                   Batch("s1", "soda", NOW, 10, 10)], gifts)
     assert [b.included for b in placed.bonuses] == [True, False]
-    assert gifts["set"].remaining == 0
+    assert gifts["sticker"].remaining == 0
 
 
 # ---------- cancelling ----------
 
 def test_cancel_gives_units_and_gift_back():
     burgers, sodas = Batch("b1", "burger", NOW, 10, 10), Batch("s1", "soda", NOW, 10, 10)
-    gifts = {"set": BonusStock("set", 3)}
+    gifts = {"sticker": Gift("sticker", "Sticker", 3)}
     placed = order([("set", 1)], [burgers, sodas], gifts)
     assert placed.cancel() is True
     give_back(placed, {"b1": burgers, "s1": sodas}, gifts)
-    assert (burgers.remaining, sodas.remaining, gifts["set"].remaining) == (10, 10, 3)
+    assert (burgers.remaining, sodas.remaining, gifts["sticker"].remaining) == (10, 10, 3)
     assert placed.status == CANCELLED
 
 
@@ -347,7 +349,8 @@ def new_combo(components, **changes):
 def test_new_combo_with_its_gifts():
     combo, gifts = new_combo([("soda", 2)])
     assert combo.is_combo and combo.components == {"soda": 2}
-    assert (gifts.combo_id, gifts.remaining) == ("duo", 2)
+    assert (gifts.id, gifts.name, gifts.remaining) == ("gift-duo", "Duo gift", 2)
+    assert combo.gifts == {"gift-duo": 1}
 
 
 def test_new_limited_single_item_has_no_stock_until_a_batch_is_added():
@@ -412,28 +415,36 @@ def test_unlimited_item_or_no_upcoming_batch_has_no_next_release():
     assert next_release(ITEMS["burger"], [], []) is None
 
 
-def test_combo_shows_its_next_gift_release_not_its_items_batches():
+def test_combo_shows_the_next_release_of_its_gift_not_its_items_batches():
     upcoming = [Batch("b2", "burger", LATER, 5, 5)]           # burgers come back sooner
-    gifts = [BonusRelease(2, "set", MUCH_LATER, 3), BonusRelease(1, "other", LATER, 3)]
-    assert next_release(ITEMS["set"], upcoming, gifts) == MUCH_LATER
-
-
-def test_combo_without_a_gift_release_has_no_next_release():
-    assert next_release(ITEMS["set"], [Batch("b2", "burger", LATER, 5, 5)], []) is None
+    releases = [BonusRelease(2, "sticker", MUCH_LATER, 3), BonusRelease(1, "other", LATER, 3)]
+    assert next_release(ITEMS["set"], upcoming, releases) == MUCH_LATER   # not "other"
 
 
 def test_a_made_release_does_not_count():
-    done = BonusRelease(1, "set", LATER, 3, released_at=LATER)
+    done = BonusRelease(1, "sticker", LATER, 3, released_at=LATER)
     assert next_release(ITEMS["set"], [], [done]) is None
 
 
-def test_gifts_for_now_or_the_past_are_added_at_once():
-    assert schedule_bonus_gifts(ITEMS["set"], 3, None, NOW) is None
-    assert schedule_bonus_gifts(ITEMS["set"], 3, NOW - timedelta(minutes=1), NOW) is None
-    later = schedule_bonus_gifts(ITEMS["set"], 3, LATER, NOW)
-    assert (later.combo_id, later.release_at, later.quantity) == ("set", LATER, 3)
+def test_gift_stock_for_now_or_the_past_is_added_at_once():
+    sticker = Gift("sticker", "Sticker", 0)
+    assert schedule_bonus_gifts(sticker, 3, None, NOW) is None
+    assert schedule_bonus_gifts(sticker, 3, NOW - timedelta(minutes=1), NOW) is None
+    later = schedule_bonus_gifts(sticker, 3, LATER, NOW)
+    assert (later.gift_id, later.release_at, later.quantity) == ("sticker", LATER, 3)
 
 
-def test_only_combos_get_scheduled_gifts():
+def test_adding_gifts_through_a_combo_needs_exactly_one_gift():
+    assert only_gift(ITEMS["set"]) == "sticker"
+    two = Item("two", "Two", "combo", "9.00", False, None, {"soda": 1}, gifts={"a": 1, "b": 1})
+    with pytest.raises(ComboGiftAmbiguous):
+        only_gift(two)
     with pytest.raises(NotACombo):
-        schedule_bonus_gifts(ITEMS["burger"], 3, LATER, NOW)
+        only_gift(ITEMS["burger"])
+
+
+def test_a_combo_comes_with_all_its_gifts_while_each_lasts():
+    combo = Item("two", "Two", "combo", "9.00", False, None, {"soda": 1},
+                 gifts={"a": 2, "b": 1})
+    gifts = {"a": Gift("a", "A", 5), "b": Gift("b", "B", 4)}
+    assert units_with_gifts(combo, gifts) == 2             # 5 // 2 of A

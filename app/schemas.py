@@ -63,6 +63,17 @@ class ComboChoice(BaseModel):
     options: list[str] = Field(description="The items allowed in this slot, the default first.")
 
 
+class ComboGiftOut(BaseModel):
+    giftId: str
+    name: str
+    qty: int = Field(description="How many of this gift each combo unit comes with.")
+    remaining: int = Field(description="Left in stock (shared by every combo with this gift).")
+    waiting: int = Field(description="How many wait for this gift.")
+    clearedOnRestock: bool = Field(description=(
+        "true = when the gift is restocked its waitlist is cleared and all go to stock; "
+        "false = restocked gifts go to the waitlist first."))
+
+
 class MenuItem(BaseModel):
     id: str
     name: str
@@ -81,11 +92,8 @@ class MenuItem(BaseModel):
     bonusAvailable: bool | None = None
     nextBonusGifts: int | None = Field(default=None, description=(
         "A combo: how many bonus gifts its next release adds."))
-    giftWaitlistLength: int | None = Field(default=None, description=(
-        "A combo: how many units wait for a bonus gift."))
-    waitlistClearedOnRestock: bool | None = Field(default=None, description=(
-        "A combo: true = when gifts are restocked the waitlist is cleared and they all go "
-        "to stock; false = restocked gifts go to the waitlist first."))
+    gifts: list[ComboGiftOut] | None = Field(default=None, description=(
+        "A combo: the bonus gifts each unit comes with."))
 
 
 class MenuResponse(BaseModel):
@@ -129,7 +137,10 @@ class ClaimedUnit(BaseModel):
 
 
 class BonusResult(BaseModel):
+    """One gift for one combo unit."""
     comboId: str
+    giftId: str | None = Field(default=None, examples=["gift-hero-sticker"])
+    giftName: str | None = Field(default=None, examples=["Hero sticker"])
     included: bool
     waiting: bool = Field(default=False, description="Waiting in line for a gift.")
     ahead: int | None = Field(default=None, description="While waiting: units ahead in line.")
@@ -181,6 +192,11 @@ class ComponentIn(BaseModel):
     qty: int = Field(ge=1, le=20)
 
 
+class GiftLinkIn(BaseModel):
+    giftId: str = Field(pattern=ID_PATTERN, examples=["gift-hero-sticker"])
+    qty: int = Field(ge=1, le=20)
+
+
 class NewItemRequest(BaseModel):
     """A single item: limited and perOrderLimit may be set; components and
     bonusGifts must be left out. A combo: components (at least one existing
@@ -197,8 +213,11 @@ class NewItemRequest(BaseModel):
     category: Literal["food", "drink", "other"] = Field(default="other", description=(
         "What order rules count it as (default other)."))
     clearWaitlistOnRestock: bool | None = Field(default=None, description=(
-        "A combo only (default false): when gifts are restocked, clear its gift waitlist "
-        "and put them all in stock, instead of giving them to the waitlist first."))
+        "With bonusGifts only (default false): the combo's own gift clears its waitlist "
+        "when restocked, instead of giving restocked gifts to the waitlist first."))
+    gifts: list[GiftLinkIn] | None = Field(default=None, max_length=10, description=(
+        "A combo: the existing gifts each unit comes with. Leave it out for a gift of the "
+        "combo's own (bonusGifts in stock); give it to share gifts between combos."))
 
 
 class BonusGiftsRequest(BaseModel):
@@ -213,6 +232,8 @@ class WaitlistEntryOut(BaseModel):
     entryId: str
     orderId: str
     comboId: str
+    giftId: str
+    giftName: str
     waiting: bool
     included: bool = Field(description="A gift came: it is now part of the order.")
     ahead: int | None = Field(description="While waiting: units ahead of it in line.")
@@ -221,6 +242,36 @@ class WaitlistEntryOut(BaseModel):
 
 class WaitlistResponse(BaseModel):
     entries: list[WaitlistEntryOut]
+
+
+class GiftOut(BaseModel):
+    giftId: str
+    name: str
+    remaining: int
+    waiting: int = Field(description="How many wait for this gift.")
+    clearWaitlistOnRestock: bool
+    nextRelease: str | None = Field(description="When the next scheduled stock arrives.")
+    nextQuantity: int | None = Field(description="How many arrive then.")
+
+
+class GiftListResponse(BaseModel):
+    gifts: list[GiftOut]
+
+
+class NewGiftRequest(BaseModel):
+    id: str = Field(pattern=ID_PATTERN, examples=["gift-hero-sticker"])
+    name: str = Field(min_length=1, max_length=80, pattern=NAME_PATTERN, examples=["Hero sticker"])
+    quantity: int = Field(default=0, ge=0, le=1000)
+    clearWaitlistOnRestock: bool = Field(default=False, description=(
+        "true = a restock clears this gift's waitlist and all goes to stock; false = "
+        "restocked gifts go to the waitlist first."))
+
+
+class GiftStockResponse(GiftOut):
+    """The gift after adding stock, and where the stock went now."""
+    toWaitlist: int
+    toStock: int = Field(description="0 when scheduled for later.")
+    waitlistCleared: bool
 
 
 class BonusGiftsResponse(MenuItem):

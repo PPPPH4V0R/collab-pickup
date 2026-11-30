@@ -215,8 +215,8 @@ class Worker:
 
 
     def release_bonus_gifts(self):
-        """Scheduled bonus gifts whose time has come are released by the
-        combo's restock rule (to the gift waitlist first, or clearing it),
+        """Scheduled gift stock whose time has come is released by the
+        gift's restock rule (to its waitlist first, or clearing it),
         each release in its own transaction and exactly once. If the worker
         is late, the gifts only appear later; never twice."""
         correlation_id.set(None)
@@ -227,7 +227,7 @@ class Worker:
             with self.repo.unit_of_work() as uow:
                 release = uow.mark_bonus_release_done(release_id, now)
                 if release is not None:
-                    restock(uow, release.combo_id, release.quantity)
+                    restock(uow, release.gift_id, release.quantity)
 
 
 def main():

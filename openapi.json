@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Collab Pickup API",
-    "description": "\nPickup ordering for limited collab items, combos and bonus gifts.\n\nEvery error has the shape `{\"error\": {\"code\", \"message\", \"details\"}}`.\n\n| Code | Status | Meaning | Retry? | What the client should do |\n|---|---|---|---|---|\n| `VALIDATION_ERROR` | 400 | The request does not match the schema (bad JSON, missing field or header, qty out of range) | No | Fix the request |\n| `UNAUTHENTICATED` | 401 | No bearer token | After login | Log in, then send it with the token |\n| `INVALID_TOKEN` | 401 | Token forged, tampered, expired, or for another audience | After login | Log in again for a new token |\n| `INVALID_CREDENTIALS` | 401 | Wrong username or password | No | Ask the user again |\n| `FORBIDDEN` | 403 | Your role may not do this | No | Use an account with the right role |\n| `ORDER_NOT_FOUND` | 404 | No such order among yours | No | Check the order id |\n| `ITEM_NOT_FOUND` | 404 | No such item | No | Check the item id |\n| `HTTP_ERROR` | 404/405 | Unknown URL or wrong method | No | Check the URL and method |\n| `SOLD_OUT` | 409 | Not enough units on sale now | No, not with the same key (it replays SOLD_OUT) | Order later with a NEW Idempotency-Key, e.g. when a batch opens |\n| `ORDER_NOT_CANCELLABLE` | 409 | The order is being prepared or has already ended | No | Nothing to do |\n| `WAITLIST_ENTRY_NOT_FOUND` | 404 | No such gift waitlist entry among yours | No | Check the entry id |\n| `WAITLIST_NOT_ALLOWED` | 422 | `waitForGift` on a line that is not a combo | No | Remove it and use a NEW key |\n| `ORDER_NOT_ADVANCEABLE` | 409 | Staff: the order has no next pickup step (not paid, or already picked up) | No | Refresh the order queue |\n| `INVALID_TRANSITION` | 409 | The order or waitlist entry changed state at the same moment, so this change no longer applies | No | Read it again; the new state shows what happened |\n| `USERNAME_TAKEN` | 409 | Someone already registered this username | No | Register with another username |\n| `ITEM_ID_TAKEN` | 409 | A menu item with this id already exists | No | Choose another id |\n| `PER_ORDER_LIMIT` | 422 | More units of an item than one order may take | No | Lower the quantity and use a NEW key |\n| `UNKNOWN_ITEM` | 422 | An order line names an item not on the menu | No | Fix the line and use a NEW key |\n| `IDEMPOTENCY_KEY_REUSED` | 422 | This key was already used with a different request | No | Use a NEW key for a new request |\n| `BATCH_NOT_ALLOWED` | 422 | Batches only exist for limited single items | No | Pick a limited single item |\n| `INVALID_ITEM` | 422 | The new item breaks a menu rule; `details.reason` says which | No | Fix the item as the reason says |\n| `ORDER_RULE_VIOLATION` | 422 | The order breaks a shop rule, e.g. \"Each order needs at least 1 drink.\" | No, not with the same key | Add what the message asks for and use a NEW key |\n| `ORDER_RULE_NOT_FOUND` | 404 | Staff: no such active order rule | No | Refresh the list of rules |\n| `INVALID_CHOICE` | 422 | An order line chooses an item that its combo does not offer in that slot | No | Pick one of the slot's options from the menu and use a NEW key |\n| `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |\n| `INTERNAL_ERROR` | 500 | Unexpected failure on our side | Yes, with the SAME Idempotency-Key | Retry later: an order is saved together with its key, so the retry either replays it or places it once |\n\n`POST /orders` needs an `Idempotency-Key`. Resending the same key with the same body\nreturns the original answer with the header `Idempotency-Replayed: true`.\nGET requests and `POST /orders/{id}/cancel` can always be retried safely.\n\nA new order is `PENDING_PAYMENT`; payment happens in the background, and the order then\nbecomes `PAID`, `FAILED` (declined) or `EXPIRED` (unpaid after `paymentDueBy`). A cancelled\norder is `CANCELLED`; if it had been paid it becomes `REFUNDED` once the money is back.\nStaff then move a paid order through `PREPARING`, `READY` and `PICKED_UP`, one step at a\ntime; from `PREPARING` on it can no longer be cancelled.\n\nEvery response carries an `X-Request-ID` header. Send your own (letters, digits, `-`, `_`,\nat most 64) to find your request in our logs; otherwise one is made for you.\n",
+    "description": "\nPickup ordering for limited collab items, combos and bonus gifts.\n\nEvery error has the shape `{\"error\": {\"code\", \"message\", \"details\"}}`.\n\n| Code | Status | Meaning | Retry? | What the client should do |\n|---|---|---|---|---|\n| `VALIDATION_ERROR` | 400 | The request does not match the schema (bad JSON, missing field or header, qty out of range) | No | Fix the request |\n| `UNAUTHENTICATED` | 401 | No bearer token | After login | Log in, then send it with the token |\n| `INVALID_TOKEN` | 401 | Token forged, tampered, expired, or for another audience | After login | Log in again for a new token |\n| `INVALID_CREDENTIALS` | 401 | Wrong username or password | No | Ask the user again |\n| `FORBIDDEN` | 403 | Your role may not do this | No | Use an account with the right role |\n| `ORDER_NOT_FOUND` | 404 | No such order among yours | No | Check the order id |\n| `ITEM_NOT_FOUND` | 404 | No such item | No | Check the item id |\n| `HTTP_ERROR` | 404/405 | Unknown URL or wrong method | No | Check the URL and method |\n| `SOLD_OUT` | 409 | Not enough units on sale now | No, not with the same key (it replays SOLD_OUT) | Order later with a NEW Idempotency-Key, e.g. when a batch opens |\n| `ORDER_NOT_CANCELLABLE` | 409 | The order is being prepared or has already ended | No | Nothing to do |\n| `WAITLIST_ENTRY_NOT_FOUND` | 404 | No such gift waitlist entry among yours | No | Check the entry id |\n| `WAITLIST_NOT_ALLOWED` | 422 | `waitForGift` on a line that is not a combo | No | Remove it and use a NEW key |\n| `ORDER_NOT_ADVANCEABLE` | 409 | Staff: the order has no next pickup step (not paid, or already picked up) | No | Refresh the order queue |\n| `INVALID_TRANSITION` | 409 | The order or waitlist entry changed state at the same moment, so this change no longer applies | No | Read it again; the new state shows what happened |\n| `USERNAME_TAKEN` | 409 | Someone already registered this username | No | Register with another username |\n| `ITEM_ID_TAKEN` | 409 | A menu item with this id already exists | No | Choose another id |\n| `PER_ORDER_LIMIT` | 422 | More units of an item than one order may take | No | Lower the quantity and use a NEW key |\n| `UNKNOWN_ITEM` | 422 | An order line names an item not on the menu | No | Fix the line and use a NEW key |\n| `IDEMPOTENCY_KEY_REUSED` | 422 | This key was already used with a different request | No | Use a NEW key for a new request |\n| `BATCH_NOT_ALLOWED` | 422 | Batches only exist for limited single items | No | Pick a limited single item |\n| `INVALID_ITEM` | 422 | The new item breaks a menu rule; `details.reason` says which | No | Fix the item as the reason says |\n| `ORDER_RULE_VIOLATION` | 422 | The order breaks a shop rule, e.g. \"Each order needs at least 1 drink.\" | No, not with the same key | Add what the message asks for and use a NEW key |\n| `ORDER_RULE_NOT_FOUND` | 404 | Staff: no such active order rule | No | Refresh the list of rules |\n| `INVALID_CHOICE` | 422 | An order line chooses an item that its combo does not offer in that slot | No | Pick one of the slot's options from the menu and use a NEW key |\n| `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |\n| `GIFT_NOT_FOUND` | 404 | Staff: no such bonus gift | No | Check the gift id |\n| `GIFT_ID_TAKEN` | 409 | Staff: a gift with this id already exists | No | Choose another id |\n| `COMBO_GIFT_AMBIGUOUS` | 422 | Staff: adding gifts through a combo needs a combo with exactly one gift | No | Add stock to the gift itself: `POST /gifts/{id}/stock` |\n| `INTERNAL_ERROR` | 500 | Unexpected failure on our side | Yes, with the SAME Idempotency-Key | Retry later: an order is saved together with its key, so the retry either replays it or places it once |\n\n`POST /orders` needs an `Idempotency-Key`. Resending the same key with the same body\nreturns the original answer with the header `Idempotency-Replayed: true`.\nGET requests and `POST /orders/{id}/cancel` can always be retried safely.\n\nA new order is `PENDING_PAYMENT`; payment happens in the background, and the order then\nbecomes `PAID`, `FAILED` (declined) or `EXPIRED` (unpaid after `paymentDueBy`). A cancelled\norder is `CANCELLED`; if it had been paid it becomes `REFUNDED` once the money is back.\nStaff then move a paid order through `PREPARING`, `READY` and `PICKED_UP`, one step at a\ntime; from `PREPARING` on it can no longer be cancelled.\n\nEvery response carries an `X-Request-ID` header. Send your own (letters, digits, `-`, `_`,\nat most 64) to find your request in our logs; otherwise one is made for you.\n",
     "version": "0.1.0"
   },
   "paths": {
@@ -1274,7 +1274,7 @@
           "staff"
         ],
         "summary": "Add Bonus Gifts",
-        "description": "Add bonus gifts to a combo, now or (with releaseAt) at a later time. They go\nto the combo's gift waitlist first, unless the combo clears its waitlist on\nrestock.",
+        "description": "Add stock to a combo's gift, now or (with releaseAt) at a later time. For a\ncombo with exactly one gift; otherwise use POST /gifts/{id}/stock.",
         "operationId": "add_bonus_gifts_items__item_id__bonus_gifts_post",
         "security": [
           {
@@ -1363,6 +1363,247 @@
               }
             },
             "description": "Unprocessable Content"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/gifts": {
+      "get": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "List Gifts",
+        "description": "Every bonus gift: stock, how many wait, the next scheduled stock.",
+        "operationId": "list_gifts_gifts_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiftListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Add Gift",
+        "description": "Add a bonus gift; combos link it with POST /items (gifts).",
+        "operationId": "add_gift_gifts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewGiftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiftOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/gifts/{gift_id}/stock": {
+      "post": {
+        "tags": [
+          "staff"
+        ],
+        "summary": "Add Gift Stock",
+        "description": "Add stock to a gift, now or (with releaseAt) later. It goes to the gift's\nwaitlist first, unless the gift clears its waitlist on restock.",
+        "operationId": "add_gift_stock_gifts__gift_id__stock_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "gift_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Gift Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BonusGiftsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiftStockResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
           },
           "default": {
             "description": "Error",
@@ -1707,29 +1948,20 @@
             "title": "Nextbonusgifts",
             "description": "A combo: how many bonus gifts its next release adds."
           },
-          "giftWaitlistLength": {
+          "gifts": {
             "anyOf": [
               {
-                "type": "integer"
+                "items": {
+                  "$ref": "#/components/schemas/ComboGiftOut"
+                },
+                "type": "array"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Giftwaitlistlength",
-            "description": "A combo: how many units wait for a bonus gift."
-          },
-          "waitlistClearedOnRestock": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Waitlistclearedonrestock",
-            "description": "A combo: true = when gifts are restocked the waitlist is cleared and they all go to stock; false = restocked gifts go to the waitlist first."
+            "title": "Gifts",
+            "description": "A combo: the bonus gifts each unit comes with."
           },
           "toWaitlist": {
             "type": "integer",
@@ -1768,6 +2000,34 @@
             "type": "string",
             "title": "Comboid"
           },
+          "giftId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Giftid",
+            "examples": [
+              "gift-hero-sticker"
+            ]
+          },
+          "giftName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Giftname",
+            "examples": [
+              "Hero sticker"
+            ]
+          },
           "included": {
             "type": "boolean",
             "title": "Included"
@@ -1801,7 +2061,8 @@
           "included",
           "message"
         ],
-        "title": "BonusResult"
+        "title": "BonusResult",
+        "description": "One gift for one combo unit."
       },
       "ClaimedUnit": {
         "properties": {
@@ -1878,6 +2139,48 @@
         ],
         "title": "ComboComponent"
       },
+      "ComboGiftOut": {
+        "properties": {
+          "giftId": {
+            "type": "string",
+            "title": "Giftid"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "qty": {
+            "type": "integer",
+            "title": "Qty",
+            "description": "How many of this gift each combo unit comes with."
+          },
+          "remaining": {
+            "type": "integer",
+            "title": "Remaining",
+            "description": "Left in stock (shared by every combo with this gift)."
+          },
+          "waiting": {
+            "type": "integer",
+            "title": "Waiting",
+            "description": "How many wait for this gift."
+          },
+          "clearedOnRestock": {
+            "type": "boolean",
+            "title": "Clearedonrestock",
+            "description": "true = when the gift is restocked its waitlist is cleared and all go to stock; false = restocked gifts go to the waitlist first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "giftId",
+          "name",
+          "qty",
+          "remaining",
+          "waiting",
+          "clearedOnRestock"
+        ],
+        "title": "ComboGiftOut"
+      },
       "ComponentIn": {
         "properties": {
           "itemId": {
@@ -1940,6 +2243,183 @@
           "error"
         ],
         "title": "ErrorResponse"
+      },
+      "GiftLinkIn": {
+        "properties": {
+          "giftId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Giftid",
+            "examples": [
+              "gift-hero-sticker"
+            ]
+          },
+          "qty": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Qty"
+          }
+        },
+        "type": "object",
+        "required": [
+          "giftId",
+          "qty"
+        ],
+        "title": "GiftLinkIn"
+      },
+      "GiftListResponse": {
+        "properties": {
+          "gifts": {
+            "items": {
+              "$ref": "#/components/schemas/GiftOut"
+            },
+            "type": "array",
+            "title": "Gifts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "gifts"
+        ],
+        "title": "GiftListResponse"
+      },
+      "GiftOut": {
+        "properties": {
+          "giftId": {
+            "type": "string",
+            "title": "Giftid"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "remaining": {
+            "type": "integer",
+            "title": "Remaining"
+          },
+          "waiting": {
+            "type": "integer",
+            "title": "Waiting",
+            "description": "How many wait for this gift."
+          },
+          "clearWaitlistOnRestock": {
+            "type": "boolean",
+            "title": "Clearwaitlistonrestock"
+          },
+          "nextRelease": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextrelease",
+            "description": "When the next scheduled stock arrives."
+          },
+          "nextQuantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextquantity",
+            "description": "How many arrive then."
+          }
+        },
+        "type": "object",
+        "required": [
+          "giftId",
+          "name",
+          "remaining",
+          "waiting",
+          "clearWaitlistOnRestock",
+          "nextRelease",
+          "nextQuantity"
+        ],
+        "title": "GiftOut"
+      },
+      "GiftStockResponse": {
+        "properties": {
+          "giftId": {
+            "type": "string",
+            "title": "Giftid"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "remaining": {
+            "type": "integer",
+            "title": "Remaining"
+          },
+          "waiting": {
+            "type": "integer",
+            "title": "Waiting",
+            "description": "How many wait for this gift."
+          },
+          "clearWaitlistOnRestock": {
+            "type": "boolean",
+            "title": "Clearwaitlistonrestock"
+          },
+          "nextRelease": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextrelease",
+            "description": "When the next scheduled stock arrives."
+          },
+          "nextQuantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextquantity",
+            "description": "How many arrive then."
+          },
+          "toWaitlist": {
+            "type": "integer",
+            "title": "Towaitlist"
+          },
+          "toStock": {
+            "type": "integer",
+            "title": "Tostock",
+            "description": "0 when scheduled for later."
+          },
+          "waitlistCleared": {
+            "type": "boolean",
+            "title": "Waitlistcleared"
+          }
+        },
+        "type": "object",
+        "required": [
+          "giftId",
+          "name",
+          "remaining",
+          "waiting",
+          "clearWaitlistOnRestock",
+          "nextRelease",
+          "nextQuantity",
+          "toWaitlist",
+          "toStock",
+          "waitlistCleared"
+        ],
+        "title": "GiftStockResponse",
+        "description": "The gift after adding stock, and where the stock went now."
       },
       "LoginRequest": {
         "properties": {
@@ -2095,29 +2575,20 @@
             "title": "Nextbonusgifts",
             "description": "A combo: how many bonus gifts its next release adds."
           },
-          "giftWaitlistLength": {
+          "gifts": {
             "anyOf": [
               {
-                "type": "integer"
+                "items": {
+                  "$ref": "#/components/schemas/ComboGiftOut"
+                },
+                "type": "array"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Giftwaitlistlength",
-            "description": "A combo: how many units wait for a bonus gift."
-          },
-          "waitlistClearedOnRestock": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Waitlistclearedonrestock",
-            "description": "A combo: true = when gifts are restocked the waitlist is cleared and they all go to stock; false = restocked gifts go to the waitlist first."
+            "title": "Gifts",
+            "description": "A combo: the bonus gifts each unit comes with."
           }
         },
         "type": "object",
@@ -2152,6 +2623,47 @@
           "readyIfOrderedNow"
         ],
         "title": "MenuResponse"
+      },
+      "NewGiftRequest": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Id",
+            "examples": [
+              "gift-hero-sticker"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1F\\x7F]+$",
+            "title": "Name",
+            "examples": [
+              "Hero sticker"
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Quantity",
+            "default": 0
+          },
+          "clearWaitlistOnRestock": {
+            "type": "boolean",
+            "title": "Clearwaitlistonrestock",
+            "description": "true = a restock clears this gift's waitlist and all goes to stock; false = restocked gifts go to the waitlist first.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "NewGiftRequest"
       },
       "NewItemRequest": {
         "properties": {
@@ -2262,7 +2774,23 @@
               }
             ],
             "title": "Clearwaitlistonrestock",
-            "description": "A combo only (default false): when gifts are restocked, clear its gift waitlist and put them all in stock, instead of giving them to the waitlist first."
+            "description": "With bonusGifts only (default false): the combo's own gift clears its waitlist when restocked, instead of giving restocked gifts to the waitlist first."
+          },
+          "gifts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GiftLinkIn"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gifts",
+            "description": "A combo: the existing gifts each unit comes with. Leave it out for a gift of the combo's own (bonusGifts in stock); give it to share gifts between combos."
           }
         },
         "type": "object",
@@ -2728,6 +3256,14 @@
             "type": "string",
             "title": "Comboid"
           },
+          "giftId": {
+            "type": "string",
+            "title": "Giftid"
+          },
+          "giftName": {
+            "type": "string",
+            "title": "Giftname"
+          },
           "waiting": {
             "type": "boolean",
             "title": "Waiting"
@@ -2760,6 +3296,8 @@
           "entryId",
           "orderId",
           "comboId",
+          "giftId",
+          "giftName",
           "waiting",
           "included",
           "ahead",

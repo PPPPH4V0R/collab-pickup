@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timezone
 from app import auth, domain
 from app.logs import correlation_id, log
-from app.repository import DuplicateRequest
+from app.repository import DuplicateGift, DuplicateRequest
 
 
 class Outcome:
@@ -67,9 +67,9 @@ class OrderService:
             items = uow.load_items()
             batches = uow.load_released_batches(items.keys(), lock=False)
             upcoming = uow.load_upcoming_batches(items.keys())
-            gifts = uow.load_bonus_stock(items.keys(), lock=False)
-            gift_releases = uow.pending_bonus_releases(items.keys())
-            lines = uow.waitlist_lengths(items.keys())
+            gifts = {g.id: g for g in uow.list_gifts()}
+            gift_releases = uow.pending_bonus_releases(gifts)
+            lines = uow.waitlist_lengths(gifts)
         return {"items": [self._menu_entry(item, items, batches, gifts, upcoming, gift_releases,
                                            lines)
                           for item in items.values()],
@@ -78,8 +78,8 @@ class OrderService:
     def list_orders(self, user_id):
         with self.repo.unit_of_work() as uow:
             orders = uow.list_orders(user_id)
-            ahead = _places_in_line(uow, orders)
-        return {"orders": [self._order_dto(o, ahead) for o in orders]}
+            ahead, names = _places_in_line(uow, orders), _gift_names(uow)
+        return {"orders": [self._order_dto(o, ahead, names) for o in orders]}
 
     def get_order(self, user_id, order_id):
         with self.repo.unit_of_work() as uow:
@@ -88,8 +88,8 @@ class OrderService:
                 # Someone else's order looks exactly like a missing one, so the
                 # caller learns nothing about which order ids exist.
                 raise domain.OrderNotFound(orderId=order_id)
-            ahead = _places_in_line(uow, [order])
-        return self._order_dto(order, ahead)
+            ahead, names = _places_in_line(uow, [order]), _gift_names(uow)
+        return self._order_dto(order, ahead, names)
 
     # ---------- placing an order ----------
 
@@ -126,8 +126,8 @@ class OrderService:
             domain.check_per_order_limits(units, items)                # per-order limits
             domain.check_order_rules(units, items, uow.load_order_rules())   # shop rules
             batches = uow.load_released_batches(units.keys(), lock=lock)   # lock batches
-            combo_ids = [item_id for item_id, *_ in wanted if items[item_id].is_combo]
-            gifts = uow.load_bonus_stock(combo_ids, lock=lock)         # then lock gifts
+            gift_ids = {g for item_id, *_ in wanted for g in items[item_id].gifts}
+            gifts = uow.load_gifts(gift_ids, lock=lock)                # then lock gifts
             order = domain.place_order(self._new_order_id(), user_id, wanted, units,
                                        items, batches, gifts, datetime.now(timezone.utc))
         except domain.DomainError as err:
@@ -139,7 +139,8 @@ class OrderService:
         # The intent to charge commits together with the order (or not at
         # all). No network call here: the worker charges later.
         uow.add_outbox(domain.charge_for(order, correlation_id.get()))
-        return Outcome(True, self._order_dto(order, _places_in_line(uow, [order])))
+        return Outcome(True, self._order_dto(order, _places_in_line(uow, [order]),
+                                             _gift_names(uow)))
 
     def _idempotent(self, user_id, key, request_hash, attempt):
         seen = self._find_outcome(user_id, key)          # fast path: seen this key before?
@@ -176,6 +177,7 @@ class OrderService:
             order = uow.get_order(order_id, user_id, lock=True)
             if order is None:
                 raise domain.OrderNotFound(orderId=order_id)
+            names = _gift_names(uow)
             if order.cancel():
                 return_stock(uow, order)
                 if order.owes_refund:            # it was paid: pay the money back
@@ -183,7 +185,7 @@ class OrderService:
                 uow.save_order(order)
         log("order.cancelled", user_id=user_id, order_id=order_id,
             refund_queued=order.owes_refund)
-        return self._order_dto(order, {})
+        return self._order_dto(order, {}, names)
 
     # ---------- the gift waitlist ----------
 
@@ -193,7 +195,9 @@ class OrderService:
         with self.repo.unit_of_work() as uow:
             waiting = uow.list_waiting(user_id)
             ahead = uow.waiting_ahead([b.id for b, _ in waiting])
-        return {"entries": [_waitlist_dto(b, placed_at, ahead) for b, placed_at in waiting]}
+            names = _gift_names(uow)
+        return {"entries": [_waitlist_dto(b, placed_at, ahead, names)
+                            for b, placed_at in waiting]}
 
     def leave_gift_waitlist(self, user_id, entry_id):
         """Stop waiting for a gift. Only this one row is locked: leaving does
@@ -205,8 +209,9 @@ class OrderService:
             bonus, placed_at = found
             bonus.leave()
             uow.save_bonuses([bonus])
+            names = _gift_names(uow)
         log("gift_waitlist.left", user_id=user_id, entry_id=entry_id)
-        return _waitlist_dto(bonus, placed_at, {})
+        return _waitlist_dto(bonus, placed_at, {}, names)
 
     # ---------- staff ----------
 
@@ -222,39 +227,82 @@ class OrderService:
                 "quantity": batch.quantity, "remaining": batch.remaining}
 
     def add_menu_item(self, item_id, name, kind, price, limited, per_order_limit,
-                      components, bonus_gifts, category="other", clear_waitlist_on_restock=None):
-        """components: [{"itemId", "qty"}] or None. Returns the new menu entry."""
+                      components, bonus_gifts, category="other", clear_waitlist_on_restock=None,
+                      gift_links=None):
+        """components: [{"itemId", "qty"}] or None; gift_links: [{"giftId", "qty"}] or
+        None (then the combo gets a gift of its own). Returns the new menu entry."""
         parts = [(c["itemId"], c["qty"]) for c in components or []]
+        links = None if gift_links is None else [(g["giftId"], g["qty"]) for g in gift_links]
         with self.repo.unit_of_work() as uow:
             items = uow.load_items()
-            item, gifts = domain.new_menu_item(item_id, name, kind, price, limited,
-                                               per_order_limit, parts, bonus_gifts, items,
-                                               category, clear_waitlist_on_restock)
-            if not uow.add_item(item, gifts):            # item, components, gifts: one transaction
+            gifts = {g.id: g for g in uow.list_gifts()}
+            item, own_gift = domain.new_menu_item(item_id, name, kind, price, limited,
+                                                  per_order_limit, parts, bonus_gifts, items,
+                                                  category, clear_waitlist_on_restock,
+                                                  links, gifts)
+            try:
+                added = uow.add_item(item, own_gift)    # item, parts, gifts: one transaction
+            except DuplicateGift:
+                raise domain.GiftIdTaken(giftId=own_gift.id)
+            if not added:
                 raise domain.ItemIdTaken(itemId=item_id)
             return self._menu_entry_now(uow, item_id)
 
     def add_bonus_gifts(self, item_id, quantity, release_at=None):
-        """Top up a combo's gifts now (by the combo's restock rule), or
-        schedule them for release_at (the payment worker releases them, by
-        the same rule). Returns the combo's menu entry and where the gifts
-        went now."""
-        given = cleared = []
+        """The older way to add gifts, through a combo: stock for the combo's
+        one gift (a combo with none or several -> COMBO_GIFT_AMBIGUOUS).
+        Returns the combo's menu entry and where the gifts went now."""
         with self.repo.unit_of_work() as uow:
             item = uow.load_items().get(item_id)
             if item is None:
                 raise domain.ItemNotFound(itemId=item_id)
-            release = domain.schedule_bonus_gifts(item, quantity, release_at,
-                                                  datetime.now(timezone.utc))
-            if release is None:
-                given, cleared = restock(uow, item_id, quantity)
-            else:
-                uow.add_bonus_release(release)
-            entry = self._menu_entry_now(uow, item_id)
-        added_now = release is None
-        return {**entry, "toWaitlist": len(given),
-                "toStock": quantity - len(given) if added_now else 0,
-                "waitlistCleared": added_now and entry["waitlistClearedOnRestock"]}
+            gift_id = domain.only_gift(item)
+            outcome = self._stock_gift(uow, gift_id, quantity, release_at)
+            return {**self._menu_entry_now(uow, item_id), **outcome}
+
+    # ---------- gifts (staff) ----------
+
+    def list_gifts(self):
+        with self.repo.unit_of_work() as uow:
+            return {"gifts": [self._gift_dto(uow, g) for g in uow.list_gifts()]}
+
+    def add_gift(self, gift_id, name, quantity, clear_waitlist_on_restock):
+        gift = domain.new_gift(gift_id, name, quantity, clear_waitlist_on_restock)
+        with self.repo.unit_of_work() as uow:
+            if not uow.add_gift(gift):                   # the primary key decides
+                raise domain.GiftIdTaken(giftId=gift_id)
+            log("gift.added", gift_id=gift_id, quantity=quantity)
+            return self._gift_dto(uow, gift)
+
+    def add_gift_stock(self, gift_id, quantity, release_at=None):
+        """Add stock to a gift now (by its restock rule: to its waitlist first,
+        or clearing it), or schedule it for release_at (the worker releases it
+        by the same rule). Returns the gift and where the stock went now."""
+        with self.repo.unit_of_work() as uow:
+            outcome = self._stock_gift(uow, gift_id, quantity, release_at)
+            gift = uow.load_gifts([gift_id], lock=False)[gift_id]
+            return {**self._gift_dto(uow, gift), **outcome}
+
+    def _stock_gift(self, uow, gift_id, quantity, release_at):
+        gift = uow.load_gifts([gift_id], lock=False).get(gift_id)
+        if gift is None:
+            raise domain.GiftNotFound(giftId=gift_id)
+        release = domain.schedule_bonus_gifts(gift, quantity, release_at,
+                                              datetime.now(timezone.utc))
+        if release is not None:
+            uow.add_bonus_release(release)
+            return {"toWaitlist": 0, "toStock": 0, "waitlistCleared": False}
+        given, cleared = restock(uow, gift_id, quantity)
+        return {"toWaitlist": len(given), "toStock": quantity - len(given),
+                "waitlistCleared": gift.clear_waitlist_on_restock}
+
+    def _gift_dto(self, uow, gift):
+        release = next(iter(uow.pending_bonus_releases([gift.id])), None)
+        return {"giftId": gift.id, "name": gift.name, "remaining": gift.remaining,
+                "waiting": uow.waitlist_lengths([gift.id]).get(gift.id, 0),
+                "clearWaitlistOnRestock": gift.clear_waitlist_on_restock,
+                "nextRelease": _iso(release.release_at) if release else None,
+                "nextQuantity": release.quantity if release else None}
 
     # ---------- order rules (staff) ----------
 
@@ -282,7 +330,8 @@ class OrderService:
         """The staff queue: paid orders not picked up yet, oldest first."""
         with self.repo.unit_of_work() as uow:
             active = uow.orders_in_progress()
-        return {"orders": [self._staff_order_dto(o, username) for o, username in active]}
+            names = _gift_names(uow)
+        return {"orders": [self._staff_order_dto(o, username, names) for o, username in active]}
 
     def advance_order(self, order_id):
         """Staff move an order one pickup step on."""
@@ -296,9 +345,9 @@ class OrderService:
                 order.bonuses = uow.lock_order_bonuses(order.id)
                 uow.save_bonuses(domain.leave_gift_waitlist(order))
             uow.save_order(order)
-            username = uow.username_of(order.user_id)
+            username, names = uow.username_of(order.user_id), _gift_names(uow)
         log("order.advanced", order_id=order_id, status=order.status)
-        return self._staff_order_dto(order, username)
+        return self._staff_order_dto(order, username, names)
 
     def orders_needing_attention(self):
         """Refunds that failed for good, and payments we could not confirm
@@ -314,9 +363,9 @@ class OrderService:
         items = uow.load_items()
         batches = uow.load_released_batches(items.keys(), lock=False)
         upcoming = uow.load_upcoming_batches(items.keys())
-        gifts = uow.load_bonus_stock([item_id], lock=False)
-        gift_releases = uow.pending_bonus_releases([item_id])
-        lines = uow.waitlist_lengths([item_id])
+        gifts = {g.id: g for g in uow.list_gifts()}
+        gift_releases = uow.pending_bonus_releases(gifts)
+        lines = uow.waitlist_lengths(gifts)
         return self._menu_entry(items[item_id], items, batches, gifts, upcoming, gift_releases,
                                 lines)
 
@@ -338,23 +387,27 @@ class OrderService:
                  "available": domain.available(item, items, batches),
                  "nextRelease": _iso(next_batch) if next_batch else None}
         if item.is_combo:
-            gift = gifts.get(item.id)
             entry["components"] = [{"itemId": i, "qty": q} for i, q in item.components.items()]
             entry["choices"] = [{"slot": slot, "default": allowed[0], "options": allowed}
                                 for slot, allowed in item.choices.items()]
-            entry["bonusRemaining"] = gift.remaining if gift else 0
-            entry["bonusAvailable"] = gift is not None and gift.remaining > 0
+            # Kept from the first contract: how many more units come with all
+            # their gifts, and whether the next one does.
+            entry["bonusRemaining"] = domain.units_with_gifts(item, gifts)
+            entry["bonusAvailable"] = entry["bonusRemaining"] > 0
             release = domain.next_bonus_release(item, gift_releases)
             entry["nextBonusGifts"] = release.quantity if release else None
-            entry["giftWaitlistLength"] = lines.get(item.id, 0)
-            entry["waitlistClearedOnRestock"] = gift is not None and gift.clear_waitlist_on_restock
+            entry["gifts"] = [{"giftId": g, "name": gifts[g].name, "qty": qty,
+                               "remaining": gifts[g].remaining, "waiting": lines.get(g, 0),
+                               "clearedOnRestock": gifts[g].clear_waitlist_on_restock}
+                              for g, qty in sorted(item.gifts.items()) if g in gifts]
         return entry
 
-    def _staff_order_dto(self, order, username):
-        return {**self._order_dto(order, {}), "customer": username}
+    def _staff_order_dto(self, order, username, names):
+        return {**self._order_dto(order, {}, names), "customer": username}
 
-    def _order_dto(self, order, ahead):
-        """ahead: {bonus id: units waiting ahead of it} for its waiting units."""
+    def _order_dto(self, order, ahead, names):
+        """ahead: {bonus id: rows waiting ahead of it} for its waiting rows;
+        names: {gift id: gift name}."""
         return {
             "orderId": order.id,
             "status": order.status,
@@ -367,7 +420,9 @@ class OrderService:
                        "choices": l.choices} for l in order.lines],
             "claimedUnits": [{"itemId": c.item_id, "batchId": c.batch_id, "qty": c.qty}
                              for c in order.claims],
-            "bonus": [{"comboId": b.combo_id, "included": b.included, "waiting": b.waiting,
+            "bonus": [{"comboId": b.combo_id, "giftId": b.gift_id,
+                       "giftName": names.get(b.gift_id, b.gift_id),
+                       "included": b.included, "waiting": b.waiting,
                        "ahead": ahead.get(b.id) if b.waiting else None,
                        "message": "Bonus gift included." if b.included
                        else "Waiting for a returned gift." if b.waiting
@@ -378,24 +433,24 @@ class OrderService:
 
 def return_stock(uow, order):
     """An order will not go ahead (cancelled, failed, expired): give its units
-    and bonus gifts back, take its units off the gift waitlist, and hand each
-    gift that came back to the first unit waiting for that combo (it reaches
+    and bonus gifts back, take its rows off the gift waitlists, and hand each
+    gift that came back to the first row waiting for that gift (it reaches
     stock only if nobody waits).
 
     Lock order, as everywhere: the order (the caller locked it), its batches,
-    the gift stock rows, then the gift waitlist rows (by id). Nobody locks in
-    the other direction: handing out a gift only changes the waiting unit's
-    own row, never its order row, so two cancels cannot wait on each other
-    in a circle.
+    the gift rows (by gift_id), then the waiting rows (by id). Nobody locks
+    in the other direction: handing out a gift only changes the waiting
+    row itself, never its order row, so two cancels cannot wait on each
+    other in a circle.
 
-    This order's own Bonus rows are read again after the gift stock rows are
+    This order's own Bonus rows are read again after the gift rows are
     locked: another cancel may have just handed a returned gift to one of
-    its waiting units. Using the copy read before the lock would miss that
+    its waiting rows. Using the copy read before the lock would miss that
     gift, and it would vanish instead of going back."""
-    combos = {b.combo_id for b in order.bonuses}
+    gift_ids = {b.gift_id for b in order.bonuses}
     batches = uow.lock_batches(c.batch_id for c in order.claims)
-    gifts = uow.load_bonus_stock(combos, lock=True)
-    waiting = uow.lock_waiting_bonuses(combos)
+    gifts = uow.load_gifts(gift_ids, lock=True)
+    waiting = uow.lock_waiting_bonuses(gift_ids)
     order.bonuses = uow.lock_order_bonuses(order.id)          # read again, under the lock
     domain.give_back(order, batches, gifts)
     domain.leave_gift_waitlist(order)
@@ -404,23 +459,26 @@ def return_stock(uow, order):
     uow.save_stock(batches.values(), gifts.values())
     uow.save_bonuses(order.bonuses + given)
     for bonus in given:
-        log("gift_waitlist.gift_given", order_id=bonus.order_id, combo_id=bonus.combo_id)
+        log("gift_waitlist.gift_given", order_id=bonus.order_id, gift_id=bonus.gift_id)
 
 
-def restock(uow, combo_id, count):
-    """count new gifts for a combo (a staff top-up, or a scheduled release
-    coming due), by the combo's rule: to the waiting units first, or clear
-    the line and put them all in stock. Locks the gift stock row, then the
-    waiting rows, like return_stock. Returns (units given a gift, units
-    taken off the line)."""
-    stock = uow.load_bonus_stock([combo_id], lock=True)[combo_id]
-    waiting = uow.lock_waiting_bonuses([combo_id])
-    given, cleared = domain.restock_gifts(stock, count, waiting)
-    uow.save_stock([], [stock])
+def restock(uow, gift_id, count):
+    """count new of a gift (a staff top-up, or a scheduled release coming
+    due), by the gift's rule: to its waiting rows first, or clear its line
+    and put them all in stock. Locks the gift row, then the waiting rows,
+    like return_stock. Returns (rows given the gift, rows taken off the line)."""
+    gift = uow.load_gifts([gift_id], lock=True)[gift_id]
+    waiting = uow.lock_waiting_bonuses([gift_id])
+    given, cleared = domain.restock_gifts(gift, count, waiting)
+    uow.save_stock([], [gift])
     uow.save_bonuses(given + cleared)
-    log("bonus_gifts.restocked", combo_id=combo_id, quantity=count, to_waitlist=len(given),
+    log("gift.restocked", gift_id=gift_id, quantity=count, to_waitlist=len(given),
         waitlist_cleared=bool(cleared))
     return given, cleared
+
+
+def _gift_names(uow):
+    return {g.id: g.name for g in uow.list_gifts()}
 
 
 def _places_in_line(uow, orders):
@@ -428,8 +486,9 @@ def _places_in_line(uow, orders):
     return uow.waiting_ahead([b.id for o in orders for b in o.bonuses if b.waiting])
 
 
-def _waitlist_dto(bonus, placed_at, ahead):
+def _waitlist_dto(bonus, placed_at, ahead, names):
     return {"entryId": str(bonus.id), "orderId": bonus.order_id, "comboId": bonus.combo_id,
+            "giftId": bonus.gift_id, "giftName": names.get(bonus.gift_id, bonus.gift_id),
             "waiting": bonus.waiting, "included": bonus.included,
             "ahead": ahead.get(bonus.id) if bonus.waiting else None, "since": _iso(placed_at)}
 

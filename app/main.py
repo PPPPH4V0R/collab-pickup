@@ -55,6 +55,9 @@ Every error has the shape `{"error": {"code", "message", "details"}}`.
 | `ORDER_RULE_NOT_FOUND` | 404 | Staff: no such active order rule | No | Refresh the list of rules |
 | `INVALID_CHOICE` | 422 | An order line chooses an item that its combo does not offer in that slot | No | Pick one of the slot's options from the menu and use a NEW key |
 | `NOT_A_COMBO` | 422 | Bonus gifts can only be added to a combo | No | Pick a combo |
+| `GIFT_NOT_FOUND` | 404 | Staff: no such bonus gift | No | Check the gift id |
+| `GIFT_ID_TAKEN` | 409 | Staff: a gift with this id already exists | No | Choose another id |
+| `COMBO_GIFT_AMBIGUOUS` | 422 | Staff: adding gifts through a combo needs a combo with exactly one gift | No | Add stock to the gift itself: `POST /gifts/{id}/stock` |
 | `INTERNAL_ERROR` | 500 | Unexpected failure on our side | Yes, with the SAME Idempotency-Key | Retry later: an order is saved together with its key, so the retry either replays it or places it once |
 
 `POST /orders` needs an `Idempotency-Key`. Resending the same key with the same body

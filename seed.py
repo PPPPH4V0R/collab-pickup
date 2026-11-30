@@ -18,11 +18,14 @@ ITEMS = [("burger-hero", "Hero Burger", "single", "14.00", True, 2, "food"),
          ("drink-blue-soda", "Blue Soda", "single", "5.50", True, None, "drink"),
          ("drink-lemonade", "Lemonade", "single", "6.00", True, None, "drink"),
          ("fries", "Fries", "single", "4.50", False, None, "food"),
-         ("combo-hero-set", "Hero Set (burger + drink)", "combo", "19.00", False, None, "other")]
+         ("combo-hero-set", "Hero Set (burger + drink)", "combo", "19.00", False, None, "other"),
+         ("combo-snack-set", "Snack Set (burger + fries)", "combo", "16.50", False, None, "other")]
 
 # combo, item, qty, slot (None = fixed). The item in a slot is its default.
 COMBO_COMPONENTS = [("combo-hero-set", "burger-hero", 1, None),
-                    ("combo-hero-set", "drink-blue-soda", 1, "drink")]
+                    ("combo-hero-set", "drink-blue-soda", 1, "drink"),
+                    ("combo-snack-set", "burger-hero", 1, None),
+                    ("combo-snack-set", "fries", 1, None)]
 COMBO_OPTIONS = [("combo-hero-set", "drink", "drink-lemonade")]   # or a Lemonade instead
 
 # Release times are relative to "now" so the demo looks the same at any
@@ -32,16 +35,19 @@ BATCHES = [("b-burger-1", "burger-hero", "-1 hour", 10),
            ("b-soda-1", "drink-blue-soda", "-1 hour", 10),
            ("b-lemonade-1", "drink-lemonade", "-1 hour", 10)]
 
-# combo, gifts, clear its gift waitlist on restock? (False: restocked gifts
-# go to the waiting units first)
-BONUS_GIFTS = [("combo-hero-set", 3, False)]    # 3 coasters for the Hero Set
-GIFT_RELEASES = [("combo-hero-set", "+1 day", 3)]   # 3 more coasters tomorrow
+# id, name, in stock, clear its waitlist on restock? (False: restocked
+# stock goes to the waiting orders first)
+GIFTS = [("gift-hero-sticker", "Hero sticker", 3, False)]
+# Both combos come with one Hero sticker: they share its stock and its line.
+COMBO_GIFTS = [("combo-hero-set", "gift-hero-sticker", 1),
+               ("combo-snack-set", "gift-hero-sticker", 1)]
+GIFT_RELEASES = [("gift-hero-sticker", "+1 day", 3)]   # 3 more stickers tomorrow
 
 
 def reset(engine):
     with engine.begin() as conn:
         conn.execute(text(
-            "TRUNCATE users, items, combo_components, batches, bonus_gifts,"
+            "TRUNCATE users, items, combo_components, batches, gifts, combo_gifts,"
             " orders, order_lines, order_claims, order_bonuses,"
             " idempotency_records, outbox, bonus_gift_releases,"
             " combo_options, order_rules"
@@ -69,17 +75,20 @@ def reset(engine):
             conn.execute(text("INSERT INTO batches (id, item_id, release_at, quantity, remaining)"
                               " VALUES (:id, :i, now() + CAST(:off AS interval), :q, :q)"),
                          {"id": batch_id, "i": item_id, "off": offset, "q": quantity})
-        for combo_id, remaining, clear in BONUS_GIFTS:
-            conn.execute(text("INSERT INTO bonus_gifts (combo_id, remaining,"
-                              " clear_waitlist_on_restock) VALUES (:c, :r, :clear)"),
-                         {"c": combo_id, "r": remaining, "clear": clear})
-        for combo_id, offset, quantity in GIFT_RELEASES:
-            conn.execute(text("INSERT INTO bonus_gift_releases (combo_id, release_at, quantity)"
-                              " VALUES (:c, now() + CAST(:off AS interval), :q)"),
-                         {"c": combo_id, "off": offset, "q": quantity})
+        for gift_id, name, remaining, clear in GIFTS:
+            conn.execute(text("INSERT INTO gifts (id, name, remaining, clear_waitlist_on_restock)"
+                              " VALUES (:id, :n, :r, :clear)"),
+                         {"id": gift_id, "n": name, "r": remaining, "clear": clear})
+        for combo_id, gift_id, qty in COMBO_GIFTS:
+            conn.execute(text("INSERT INTO combo_gifts (combo_id, gift_id, qty)"
+                              " VALUES (:c, :g, :q)"), {"c": combo_id, "g": gift_id, "q": qty})
+        for gift_id, offset, quantity in GIFT_RELEASES:
+            conn.execute(text("INSERT INTO bonus_gift_releases (gift_id, release_at, quantity)"
+                              " VALUES (:g, now() + CAST(:off AS interval), :q)"),
+                         {"g": gift_id, "off": offset, "q": quantity})
 
 
 if __name__ == "__main__":
     reset(create_engine(settings.database_url))
     print("Demo data loaded: users alice, bob (customers) and staff; Lemonade; "
-          "Hero Burger, Blue Soda, Fries, Hero Set with 3 bonus gifts.")
+          "Hero Burger, Blue Soda, Fries, Hero Set and Snack Set sharing 3 Hero stickers.")

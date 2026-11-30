@@ -4,7 +4,7 @@
 from datetime import datetime, timedelta, timezone
 import pytest
 from app import domain
-from app.domain import Batch, BonusStock, Item, OrderRule
+from app.domain import Batch, Gift, Item, OrderRule
 from app.memory_repository import MemoryRepository
 from app.service import OrderService
 
@@ -50,10 +50,11 @@ def service():
     repo = MemoryRepository(
         items=[ITEMS["burger"], ITEMS["soda"], ITEMS["fries"],
                Item("combo-hero-set", "Hero Set", "combo", "19.00", False, None,
-                    {"burger": 1, "soda": 1})],
+                    {"burger": 1, "soda": 1},
+                    gifts={"gift-hero-sticker": 1})],
         batches=[Batch("b1", "burger", an_hour_ago, 10, 10),
                  Batch("s1", "soda", an_hour_ago, 10, 10)],
-        bonus_stocks=[BonusStock("combo-hero-set", 3)])
+        gifts=[Gift("gift-hero-sticker", "Hero sticker", 3)])
     return OrderService(repo)
 
 

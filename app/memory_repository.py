@@ -7,18 +7,18 @@
 import copy
 from datetime import datetime, timezone
 from app.domain import IN_PROGRESS, OUTBOX_PENDING, PENDING_PAYMENT
-from app.repository import DuplicateRequest, Repository, UnitOfWork
+from app.repository import DuplicateGift, DuplicateRequest, Repository, UnitOfWork
 
 
 class MemoryRepository(Repository):
-    def __init__(self, users=(), items=(), batches=(), bonus_stocks=()):
+    def __init__(self, users=(), items=(), batches=(), gifts=()):
         """users: dicts with id, username, password_hash, role;
-        items, batches, bonus_stocks: domain objects."""
+        items, batches, gifts: domain objects."""
         self.data = {
             "users": {u["username"]: dict(u) for u in users},
             "items": {i.id: i for i in items},
             "batches": {b.id: b for b in batches},
-            "bonus": {s.combo_id: s for s in bonus_stocks},
+            "gifts": {g.id: g for g in gifts},
             "orders": {},
             "outcomes": {},              # (user_id, key) -> (request_hash, outcome)
             "outbox": {},                # entry id -> OutboxEntry
@@ -91,35 +91,44 @@ class MemoryUnitOfWork(UnitOfWork):
     def lock_batches(self, batch_ids):
         return {i: copy.deepcopy(self.data["batches"][i]) for i in batch_ids}
 
-    def load_bonus_stock(self, combo_ids, lock):
-        return {i: copy.deepcopy(self.data["bonus"][i])
-                for i in combo_ids if i in self.data["bonus"]}
+    def load_gifts(self, gift_ids, lock):
+        return {i: copy.deepcopy(self.data["gifts"][i])
+                for i in sorted(gift_ids) if i in self.data["gifts"]}
 
-    def save_stock(self, batches, bonus_stocks):
+    def list_gifts(self):
+        return copy.deepcopy(sorted(self.data["gifts"].values(), key=lambda g: g.id))
+
+    def add_gift(self, gift):
+        if gift.id in self.data["gifts"]:
+            return False
+        self.data["gifts"][gift.id] = copy.deepcopy(gift)
+        return True
+
+    def save_stock(self, batches, gifts):
         for b in batches:
             self.data["batches"][b.id] = copy.deepcopy(b)
-        for s in bonus_stocks:
-            self.data["bonus"][s.combo_id] = copy.deepcopy(s)
+        for g in gifts:
+            self.data["gifts"][g.id] = copy.deepcopy(g)
 
     def add_batch(self, batch):
         self.data["batches"][batch.id] = copy.deepcopy(batch)
 
-    def add_item(self, item, bonus_stock):
+    def add_item(self, item, own_gift):
         if item.id in self.data["items"]:
             return False
+        if own_gift is not None and not self.add_gift(own_gift):
+            raise DuplicateGift()
         self.data["items"][item.id] = copy.deepcopy(item)
-        if bonus_stock is not None:
-            self.data["bonus"][bonus_stock.combo_id] = copy.deepcopy(bonus_stock)
         return True
 
     def add_bonus_release(self, release):
         release.id = len(self.data["gift_releases"]) + 1
         self.data["gift_releases"][release.id] = copy.deepcopy(release)
 
-    def pending_bonus_releases(self, combo_ids):
-        wanted = set(combo_ids)
+    def pending_bonus_releases(self, gift_ids):
+        wanted = set(gift_ids)
         pending = [r for r in self.data["gift_releases"].values()
-                   if r.combo_id in wanted and r.released_at is None]
+                   if r.gift_id in wanted and r.released_at is None]
         return copy.deepcopy(sorted(pending, key=lambda r: (r.release_at, r.id)))
 
     def due_bonus_release_ids(self, now):
@@ -217,10 +226,10 @@ class MemoryUnitOfWork(UnitOfWork):
         return sorted((b for o in self.data["orders"].values() for b in o.bonuses),
                       key=lambda b: b.id)
 
-    def lock_waiting_bonuses(self, combo_ids):
-        wanted = set(combo_ids)
+    def lock_waiting_bonuses(self, gift_ids):
+        wanted = set(gift_ids)
         return copy.deepcopy([b for b in self._all_bonuses()
-                              if b.waiting and b.combo_id in wanted])
+                              if b.waiting and b.gift_id in wanted])
 
     def lock_order_bonuses(self, order_id):
         return copy.deepcopy(self.data["orders"][order_id].bonuses)
@@ -235,14 +244,14 @@ class MemoryUnitOfWork(UnitOfWork):
         everyone = self._all_bonuses()
         mine = [b for b in everyone if b.id in set(bonus_ids)]
         return {b.id: sum(1 for w in everyone
-                          if w.waiting and w.combo_id == b.combo_id and w.id < b.id)
+                          if w.waiting and w.gift_id == b.gift_id and w.id < b.id)
                 for b in mine}
 
-    def waitlist_lengths(self, combo_ids):
+    def waitlist_lengths(self, gift_ids):
         lengths = {}
         for b in self._all_bonuses():
-            if b.waiting and b.combo_id in set(combo_ids):
-                lengths[b.combo_id] = lengths.get(b.combo_id, 0) + 1
+            if b.waiting and b.gift_id in set(gift_ids):
+                lengths[b.gift_id] = lengths.get(b.gift_id, 0) + 1
         return lengths
 
     def list_waiting(self, user_id):

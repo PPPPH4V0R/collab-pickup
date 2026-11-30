@@ -32,6 +32,9 @@ STATUS = {
     "BATCH_NOT_ALLOWED": 422,
     "INVALID_ITEM": 422,
     "NOT_A_COMBO": 422,
+    "GIFT_NOT_FOUND": 404,
+    "GIFT_ID_TAKEN": 409,
+    "COMBO_GIFT_AMBIGUOUS": 422,
     "INVALID_CHOICE": 422,
     "ORDER_RULE_VIOLATION": 422,
     "ORDER_RULE_NOT_FOUND": 404,
@@ -160,9 +163,10 @@ def add_menu_item(body: schemas.NewItemRequest, user: User = Depends(require_rol
     """Add a single item or a combo to the menu. A new limited item has no
     batches yet, so it shows as sold out until a batch is added."""
     components = [c.model_dump() for c in body.components] if body.components else None
+    gifts = [g.model_dump() for g in body.gifts] if body.gifts is not None else None
     return service.add_menu_item(body.id, body.name, body.kind, body.price, body.limited,
                                  body.perOrderLimit, components, body.bonusGifts, body.category,
-                                 body.clearWaitlistOnRestock)
+                                 body.clearWaitlistOnRestock, gifts)
 
 
 @router.get("/order-rules", response_model=schemas.OrderRuleListResponse,
@@ -216,7 +220,30 @@ def orders_needing_attention(user: User = Depends(require_role("staff"))):
 def add_bonus_gifts(body: schemas.BonusGiftsRequest,
                     item_id: str = Path(pattern=schemas.ID_PATTERN),
                     user: User = Depends(require_role("staff"))):
-    """Add bonus gifts to a combo, now or (with releaseAt) at a later time. They go
-    to the combo's gift waitlist first, unless the combo clears its waitlist on
-    restock."""
+    """Add stock to a combo's gift, now or (with releaseAt) at a later time. For a
+    combo with exactly one gift; otherwise use POST /gifts/{id}/stock."""
     return service.add_bonus_gifts(item_id, body.quantity, body.releaseAt)
+
+
+@router.get("/gifts", response_model=schemas.GiftListResponse,
+            responses=errors(401, 403), tags=["staff"])
+def list_gifts(user: User = Depends(require_role("staff"))):
+    """Every bonus gift: stock, how many wait, the next scheduled stock."""
+    return service.list_gifts()
+
+
+@router.post("/gifts", status_code=201, response_model=schemas.GiftOut,
+             responses=errors(400, 401, 403, 409), tags=["staff"])
+def add_gift(body: schemas.NewGiftRequest, user: User = Depends(require_role("staff"))):
+    """Add a bonus gift; combos link it with POST /items (gifts)."""
+    return service.add_gift(body.id, body.name, body.quantity, body.clearWaitlistOnRestock)
+
+
+@router.post("/gifts/{gift_id}/stock", response_model=schemas.GiftStockResponse,
+             responses=errors(400, 401, 403, 404), tags=["staff"])
+def add_gift_stock(body: schemas.BonusGiftsRequest,
+                   gift_id: str = Path(pattern=schemas.ID_PATTERN),
+                   user: User = Depends(require_role("staff"))):
+    """Add stock to a gift, now or (with releaseAt) later. It goes to the gift's
+    waitlist first, unless the gift clears its waitlist on restock."""
+    return service.add_gift_stock(gift_id, body.quantity, body.releaseAt)

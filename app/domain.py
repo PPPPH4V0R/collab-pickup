@@ -38,11 +38,13 @@ CURRENCY = "CAD"
 PAYMENT_WINDOW = timedelta(minutes=15)    # how long the customer has to pay
 PREP_TIME = timedelta(minutes=15)         # from placing an order to ready for pickup
 
-# The gift waitlist: a combo unit ordered after the combo's bonus gifts ran
-# out can wait for one. It is the order's Bonus row itself:
-#   included                      it has a gift
-#   not included, waiting         it waits in line (by row id, oldest first)
+# Bonus gifts are things of their own (a Gift: stock, waitlist, restock
+# setting); a combo links one or more gifts, each with a quantity. Every gift
+# a combo unit should get is one Bonus row of the order:
+#   included                      it has the gift
+#   not included, waiting         it waits in that gift's line (by row id)
 #   not included, not waiting     no gift, and not waiting (any more)
+# Combos that link the same gift share its stock and its line.
 
 
 # ---------- errors: each rule violation has a stable, machine-readable code ----------
@@ -111,6 +113,22 @@ class ItemIdTaken(DomainError):
     message = "An item with this id already exists."
 
 
+class GiftNotFound(DomainError):
+    code = "GIFT_NOT_FOUND"
+    message = "No such gift."
+
+
+class GiftIdTaken(DomainError):
+    code = "GIFT_ID_TAKEN"
+    message = "A gift with this id already exists."
+
+
+class ComboGiftAmbiguous(DomainError):
+    code = "COMBO_GIFT_AMBIGUOUS"
+    message = ("This combo does not have exactly one gift; add stock to the gift itself "
+               "(POST /gifts/{id}/stock).")
+
+
 class NotACombo(DomainError):
     code = "NOT_A_COMBO"
     message = "Bonus gifts belong to combos; this item is not a combo."
@@ -164,7 +182,7 @@ def new_customer(user_id, username, password_hash):
 
 class Item:
     def __init__(self, id, name, kind, price, limited, per_order_limit, components=None,
-                 choices=None, category="other"):
+                 choices=None, category="other", gifts=None):
         self.id, self.name, self.kind = id, name, kind
         self.price = Decimal(price)
         self.limited = limited                     # sold only from release batches?
@@ -174,6 +192,7 @@ class Item:
         # The default is the component in self.components.
         self.choices = choices or {}
         self.category = category                   # food, drink or other
+        self.gifts = gifts or {}                   # combo only: gift_id -> qty per unit
 
     @property
     def is_combo(self):
@@ -215,19 +234,19 @@ class Batch:
         self.quantity, self.remaining = quantity, remaining
 
 
-class BonusStock:
-    """Bonus gifts left for one combo (contended resource 2), and what a
-    restock does to the combo's gift waitlist (staff choose it per combo)."""
-    def __init__(self, combo_id, remaining, clear_waitlist_on_restock=False):
-        self.combo_id, self.remaining = combo_id, remaining
+class Gift:
+    """A bonus gift (contended resource 2): how many are left, and what a
+    restock does to its waitlist (staff choose it per gift)."""
+    def __init__(self, id, name, remaining, clear_waitlist_on_restock=False):
+        self.id, self.name, self.remaining = id, name, remaining
         self.clear_waitlist_on_restock = clear_waitlist_on_restock
 
 
 class BonusRelease:
-    """Bonus gifts for a combo that staff scheduled for later: at release_at
-    the worker adds quantity to the combo's gift count (released_at = when)."""
-    def __init__(self, id, combo_id, release_at, quantity, released_at=None):
-        self.id, self.combo_id = id, combo_id
+    """Stock for a gift that staff scheduled for later: at release_at the
+    worker adds quantity to the gift (released_at = when it did)."""
+    def __init__(self, id, gift_id, release_at, quantity, released_at=None):
+        self.id, self.gift_id = id, gift_id
         self.release_at, self.quantity, self.released_at = release_at, quantity, released_at
 
 
@@ -244,10 +263,11 @@ class Claim:
 
 
 class Bonus:
-    """One combo unit in an order: did it come with a bonus gift, and if not,
-    is it waiting in line for one? id orders the line (oldest first)."""
-    def __init__(self, combo_id, included, waiting=False, id=None, order_id=None):
-        self.combo_id, self.included, self.waiting = combo_id, included, waiting
+    """One gift for one combo unit in an order: has it got it, and if not,
+    is it waiting in that gift's line? id orders the line (oldest first)."""
+    def __init__(self, combo_id, gift_id, included, waiting=False, id=None, order_id=None):
+        self.combo_id, self.gift_id = combo_id, gift_id
+        self.included, self.waiting = included, waiting
         self.id, self.order_id = id, order_id
 
     def take_gift(self):
@@ -463,11 +483,11 @@ def units_left(item_id, batches):
     return sum(b.remaining for b in batches if b.item_id == item_id)
 
 
-def place_order(order_id, user_id, wanted, units, items, batches, bonus_stock, now):
+def place_order(order_id, user_id, wanted, units, items, batches, gifts, now):
     """Build the order and take its units and bonus gifts.
     batches: the released batches of the ordered limited items, earliest first.
-    bonus_stock: {combo_id: BonusStock} for the ordered combos.
-    Changes batches and bonus_stock in place; the caller saves them."""
+    gifts: {gift_id: Gift} for the gifts the ordered combos link.
+    Changes batches and gifts in place; the caller saves them."""
     # 1. Check every limited item before taking anything, so a sold-out
     #    item leaves all stock untouched.
     for item_id, qty in sorted(units.items()):
@@ -481,18 +501,20 @@ def place_order(order_id, user_id, wanted, units, items, batches, bonus_stock, n
         if items[item_id].limited:
             claims += _take_from_batches(item_id, qty, batches)
 
-    # 3. Each combo unit gets a bonus gift if one is left. Running out of
-    #    gifts never blocks the order; it is recorded as included=False, and
-    #    if the customer asked to wait, the unit joins the gift waitlist.
+    # 3. Each combo unit gets each of its gifts while one is left. Running
+    #    out of a gift never blocks the order; it is recorded as included=False,
+    #    and if the customer asked to wait, it joins that gift's waitlist.
     bonuses = []
     for item_id, qty, _, wait in map(line_parts, wanted):
-        if items[item_id].is_combo:
-            for _ in range(qty):
-                stock = bonus_stock.get(item_id)
-                included = stock is not None and stock.remaining > 0
-                if included:
-                    stock.remaining -= 1
-                bonuses.append(Bonus(item_id, included, waiting=wait and not included))
+        for _ in range(qty):                                   # each combo unit
+            for gift_id, gift_qty in sorted(items[item_id].gifts.items()):
+                for _ in range(gift_qty):                      # each gift it comes with
+                    gift = gifts.get(gift_id)
+                    included = gift is not None and gift.remaining > 0
+                    if included:
+                        gift.remaining -= 1
+                    bonuses.append(Bonus(item_id, gift_id, included,
+                                         waiting=wait and not included))
 
     # 4. Price the order.
     lines = [OrderLine(item_id, qty, items[item_id].price, choices)
@@ -525,25 +547,25 @@ def _take_from_batches(item_id, qty, batches):
 
 # ---------- giving stock back (compensation) ----------
 
-def give_back(order, batches, bonus_stock):
+def give_back(order, batches, gifts):
     """Return the units of an order that will not go ahead (cancelled,
     failed or expired) to the batches they came from, and its bonus gifts
-    to the combo's count.
-    batches: {batch_id: Batch}; bonus_stock: {combo_id: BonusStock}."""
+    to their gifts' stock.
+    batches: {batch_id: Batch}; gifts: {gift_id: Gift}."""
     for claim in order.claims:
         batches[claim.batch_id].remaining += claim.qty
     for bonus in order.bonuses:
         if bonus.included:
-            bonus_stock[bonus.combo_id].remaining += 1
+            gifts[bonus.gift_id].remaining += 1
 
 
 # ---------- the gift waitlist ----------
 
-def hand_out_gifts(count, waiting, stock):
-    """count gifts came in for stock's combo. The units waiting for one get
-    them first, oldest first; what is left goes into stock.
-    waiting: that combo's waiting units, ordered by id.
-    Returns the units that got a gift."""
+def hand_out_gifts(count, waiting, gift):
+    """count of this gift came in. The rows waiting for it get them first,
+    oldest first; what is left goes into its stock.
+    waiting: that gift's waiting rows, ordered by id.
+    Returns the rows that got one."""
     given = []
     for bonus in waiting:
         if count == 0:
@@ -552,37 +574,37 @@ def hand_out_gifts(count, waiting, stock):
             bonus.take_gift()
             given.append(bonus)
             count -= 1
-    stock.remaining += count
+    gift.remaining += count
     return given
 
 
-def hand_out_returned(order, bonus_stock, waiting):
+def hand_out_returned(order, gifts, waiting):
     """Right after give_back(): the gifts that came back from this order are
     handed out again by the same rule, so a returned gift goes to the first
-    unit waiting for it and reaches stock only if nobody waits.
-    waiting: the waiting units of these combos (not this order's), by id."""
+    row waiting for that gift and reaches stock only if nobody waits.
+    waiting: the waiting rows of these gifts (not this order's), by id."""
     given = []
-    for combo_id, stock in bonus_stock.items():
-        returned = sum(1 for b in order.bonuses if b.included and b.combo_id == combo_id)
+    for gift_id, gift in gifts.items():
+        returned = sum(1 for b in order.bonuses if b.included and b.gift_id == gift_id)
         if returned:
-            stock.remaining -= returned          # give_back() counted them as stock
-            line = [b for b in waiting if b.combo_id == combo_id]
-            given += hand_out_gifts(returned, line, stock)
+            gift.remaining -= returned           # give_back() counted them as stock
+            line = [b for b in waiting if b.gift_id == gift_id]
+            given += hand_out_gifts(returned, line, gift)
     return given
 
 
-def restock_gifts(stock, count, waiting):
-    """Staff add gifts to a combo (now, or a scheduled release comes due).
-    A combo that keeps its line: the waiting units get them first, the rest
-    go into stock. A combo that clears its line on restock: every waiting
-    unit leaves the line and all the gifts go into stock, for later orders.
-    Returns (units that got a gift, units that were taken off the line)."""
-    if stock.clear_waitlist_on_restock:
+def restock_gifts(gift, count, waiting):
+    """Staff add stock to a gift (now, or a scheduled release comes due).
+    A gift that keeps its line: the waiting rows get them first, the rest go
+    into stock. A gift that clears its line on restock: every waiting row
+    leaves the line and all of them go into stock, for later orders.
+    Returns (rows that got the gift, rows that were taken off the line)."""
+    if gift.clear_waitlist_on_restock:
         for bonus in waiting:
             bonus.leave()
-        stock.remaining += count
+        gift.remaining += count
         return [], list(waiting)
-    return hand_out_gifts(count, waiting, stock), []
+    return hand_out_gifts(count, waiting, gift), []
 
 
 def leave_gift_waitlist(order):
@@ -613,8 +635,9 @@ def available(item, items, batches):
 def next_release(item, upcoming, gift_releases):
     """When more of this menu entry comes; None if nothing is scheduled.
     A single item: its earliest batch not on sale yet (upcoming).
-    A combo: its next bonus gift release, never its items' batches, so a
-    combo never suggests that its gifts come back with the next burgers."""
+    A combo: the next release of one of its gifts, never its items'
+    batches, so a combo never suggests that its gifts come back with the
+    next burgers."""
     if item.is_combo:
         release = next_bonus_release(item, gift_releases)
         return release.release_at if release else None
@@ -623,19 +646,38 @@ def next_release(item, upcoming, gift_releases):
 
 
 def next_bonus_release(combo, gift_releases):
-    """The combo's earliest bonus gift release not made yet, or None."""
-    mine = [r for r in gift_releases if r.combo_id == combo.id and r.released_at is None]
+    """The earliest release not made yet of a gift this combo links, or None."""
+    mine = [r for r in gift_releases if r.gift_id in combo.gifts and r.released_at is None]
     return min(mine, key=lambda r: r.release_at) if mine else None
 
 
-def schedule_bonus_gifts(combo, quantity, release_at, now):
-    """Staff add gifts to a combo: now (returns None: add them at once), or
-    at a later time (returns the BonusRelease to save). A time in the past
-    means now."""
-    check_takes_bonus_gifts(combo)
+def units_with_gifts(combo, gifts):
+    """How many more units of this combo can still come with all their gifts
+    (0 for a combo without gifts)."""
+    if not combo.gifts:
+        return 0
+    return min(gifts[g].remaining // qty if g in gifts else 0 for g, qty in combo.gifts.items())
+
+
+def schedule_bonus_gifts(gift, quantity, release_at, now):
+    """Staff add stock to a gift: now (returns None: add it at once), or at a
+    later time (returns the BonusRelease to save). A past time means now."""
     if release_at is None or release_at <= now:
         return None
-    return BonusRelease(None, combo.id, release_at, quantity)
+    return BonusRelease(None, gift.id, release_at, quantity)
+
+
+def only_gift(combo):
+    """The one gift of a combo, for adding gifts through the combo (the
+    older way); a combo with none or several has to use the gift itself."""
+    check_takes_bonus_gifts(combo)
+    if len(combo.gifts) != 1:
+        raise ComboGiftAmbiguous(itemId=combo.id, gifts=sorted(combo.gifts))
+    return next(iter(combo.gifts))
+
+
+def new_gift(gift_id, name, quantity, clear_waitlist_on_restock):
+    return Gift(gift_id, name, quantity, bool(clear_waitlist_on_restock))
 
 
 def new_batch(batch_id, item, release_at, quantity):
@@ -648,16 +690,19 @@ def new_batch(batch_id, item, release_at, quantity):
 
 def new_menu_item(item_id, name, kind, price, limited, per_order_limit,
                   components, bonus_gifts, items, category="other",
-                  clear_waitlist_on_restock=None):
+                  clear_waitlist_on_restock=None, gift_links=None, gifts=None):
     """Staff add a single item or a combo to the menu.
     components: [(item_id, qty)] for a combo; items: the current menu.
-    Returns (Item, BonusStock or None). A combo always gets a gift row,
-    even with 0 gifts, so gifts can be added to it later."""
+    A combo links existing gifts (gift_links: [(gift_id, qty)], gifts: the
+    current gifts), or, the older way, gets a gift of its own with
+    bonus_gifts in stock (also with 0, so stock can be added later).
+    Returns (Item, the combo's own new Gift or None)."""
     if Decimal(price) <= 0:
         raise InvalidItem(itemId=item_id, reason="The price must be greater than 0.")
 
     if kind == "single":
-        if components or bonus_gifts is not None or clear_waitlist_on_restock is not None:
+        if (components or bonus_gifts is not None or clear_waitlist_on_restock is not None
+                or gift_links):
             raise InvalidItem(itemId=item_id,
                               reason="A single item has no components and no bonus gifts.")
         # A new limited item has no batches yet, so it shows as sold out
@@ -683,7 +728,23 @@ def new_menu_item(item_id, name, kind, price, limited, per_order_limit,
                                      "(a combo cannot contain a combo).")
     combo = Item(item_id, name, "combo", price, False, None, dict(components),
                  category=category)
-    return combo, BonusStock(item_id, bonus_gifts or 0, bool(clear_waitlist_on_restock))
+    if gift_links is None:
+        own = Gift(f"gift-{item_id}", f"{name} gift", bonus_gifts or 0,
+                   bool(clear_waitlist_on_restock))
+        combo.gifts = {own.id: 1}
+        return combo, own
+    if bonus_gifts is not None or clear_waitlist_on_restock is not None:
+        raise InvalidItem(itemId=item_id, reason="Link existing gifts, or give bonusGifts for a "
+                                                 "gift of its own, not both.")
+    gift_ids = [gift_id for gift_id, _ in gift_links]
+    if len(set(gift_ids)) != len(gift_ids):
+        raise InvalidItem(itemId=item_id, reason="Each gift may appear only once; use qty for "
+                                                 "more than one.")
+    for gift_id in gift_ids:
+        if gift_id not in gifts:
+            raise InvalidItem(itemId=item_id, gift=gift_id, reason="Gifts must already exist.")
+    combo.gifts = dict(gift_links)
+    return combo, None
 
 
 def check_takes_bonus_gifts(item):

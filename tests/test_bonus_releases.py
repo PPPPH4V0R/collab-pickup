@@ -1,5 +1,5 @@
-# Tests for scheduled bonus gifts: staff schedule gifts for a combo, and the
-# payment worker adds them to the combo's count when their time comes,
+# Tests for scheduled gift stock: staff schedule stock for a gift, and the
+# payment worker adds it to the gift's stock when its time comes,
 # exactly once. In memory first (with a test clock), then on PostgreSQL with
 # orders taking gifts at the same moment.
 # Run from the project root: python -m pytest -q tests/test_bonus_releases.py
@@ -45,15 +45,15 @@ HERO_SET = [{"itemId": "combo-hero-set", "qty": 1}]
 
 def gifts_left():
     with engine.connect() as conn:
-        return conn.execute(text("SELECT remaining FROM bonus_gifts"
-                                 " WHERE combo_id = 'combo-hero-set'")).scalar()
+        return conn.execute(text("SELECT remaining FROM gifts"
+                                 " WHERE id = 'gift-hero-sticker'")).scalar()
 
 
 def test_release_while_orders_take_gifts_loses_nothing_and_counts_once():
     seed.reset(engine)                                      # 3 gifts, 3 more due tomorrow
     with engine.begin() as conn:                            # and 5 due right now
-        conn.execute(text("INSERT INTO bonus_gift_releases (combo_id, release_at, quantity)"
-                          " VALUES ('combo-hero-set', now() - interval '1 second', 5)"))
+        conn.execute(text("INSERT INTO bonus_gift_releases (gift_id, release_at, quantity)"
+                          " VALUES ('gift-hero-sticker', now() - interval '1 second', 5)"))
     repo = PostgresRepository(engine)
     service = OrderService(repo)
     workers = [Worker(repo, FakeProvider()) for _ in range(3)]   # three workers race too

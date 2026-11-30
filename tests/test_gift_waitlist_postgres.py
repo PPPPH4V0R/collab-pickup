@@ -1,6 +1,7 @@
-# The gift waitlist on the real PostgreSQL database (DATABASE_URL from .env),
-# under concurrency. After every race the books must balance:
-#     gifts in stock + gifts held by orders still going ahead = gifts ever added
+# Gifts and their waitlists on the real PostgreSQL database (DATABASE_URL
+# from .env), under concurrency. The Hero Set and the Snack Set share one
+# gift, the Hero sticker. After every race the books must balance, per gift:
+#     in stock + held by orders still going ahead = ever added
 # Like test_service.py, these tests ERASE whatever is in that database.
 # Run from the project root: python -m pytest -q tests/test_gift_waitlist_postgres.py
 from concurrent.futures import ThreadPoolExecutor
@@ -20,12 +21,13 @@ engine = make_engine(settings.database_url)
 repo = PostgresRepository(engine)
 SET = [{"itemId": "combo-hero-set", "qty": 1}]
 WAIT = [{"itemId": "combo-hero-set", "qty": 1, "waitForGift": True}]
+SNACK_WAIT = [{"itemId": "combo-snack-set", "qty": 1, "waitForGift": True}]
 PEOPLE = 6
 
 
 @pytest.fixture
 def service():
-    seed.reset(engine)                                   # 3 Hero Set gifts
+    seed.reset(engine)                                   # 3 Hero stickers
     with engine.begin() as conn:
         for n in range(PEOPLE):
             conn.execute(text("INSERT INTO users (id, username, password_hash, role)"
@@ -42,14 +44,14 @@ def sql(query, **params):
         return conn.execute(text(query), params).scalar()
 
 
-def gifts_left(combo="combo-hero-set"):
-    return sql("SELECT remaining FROM bonus_gifts WHERE combo_id = :c", c=combo)
+def gifts_left(gift="gift-hero-sticker"):
+    return sql("SELECT remaining FROM gifts WHERE id = :g", g=gift)
 
 
-def gifts_held(combo="combo-hero-set"):
+def gifts_held(gift="gift-hero-sticker"):
     return sql("SELECT COUNT(*) FROM order_bonuses b JOIN orders o ON o.id = b.order_id"
-               " WHERE b.included AND b.combo_id = :c"
-               " AND o.status NOT IN ('CANCELLED', 'EXPIRED', 'FAILED', 'REFUNDED')", c=combo)
+               " WHERE b.included AND b.gift_id = :g"
+               " AND o.status NOT IN ('CANCELLED', 'EXPIRED', 'FAILED', 'REFUNDED')", g=gift)
 
 
 def bonus(service, user, order_id):
@@ -116,11 +118,11 @@ def test_restocks_serve_the_line_or_clear_it_now_or_when_scheduled(service):
     duo = [{"itemId": "duo", "qty": 1, "waitForGift": True}]
     waiter = service.place_order("u-w2", "d1", duo).value["orderId"]
     with engine.begin() as conn:                          # a release that is due now
-        conn.execute(text("INSERT INTO bonus_gift_releases (combo_id, release_at, quantity)"
-                          " VALUES ('duo', now() - interval '1 second', 2)"))
+        conn.execute(text("INSERT INTO bonus_gift_releases (gift_id, release_at, quantity)"
+                          " VALUES ('gift-duo', now() - interval '1 second', 2)"))
     Worker(repo, FakeProvider()).release_bonus_gifts()    # clears its line, all to stock
     assert service.get_order("u-w2", waiter)["bonus"][0]["waiting"] is False
-    assert (gifts_left("duo"), gifts_held("duo")) == (2, 0)
+    assert (gifts_left("gift-duo"), gifts_held("gift-duo")) == (2, 0)
 
 
 def test_places_in_line_move_up(service):
@@ -168,3 +170,47 @@ def test_a_gift_handed_to_an_order_while_it_is_being_cancelled_comes_back(servic
     thread.join()
     assert gifts_left() == 1                              # it came back to stock
     assert gifts_left() + gifts_held() == 3
+
+
+def test_two_combos_with_the_same_gift_race_for_its_last_ones():
+    seed.reset(engine)                                   # 3 stickers, 10 burgers
+    service = OrderService(repo)
+    hero = [{"itemId": "combo-hero-set", "qty": 1}]
+    snack = [{"itemId": "combo-snack-set", "qty": 1}]
+    jobs = [lambda n=n: service.place_order("u-alice", f"k{n}", hero if n % 2 else snack)
+            for n in range(8)]
+    race(*jobs)
+    assert sql("SELECT COUNT(*) FROM order_bonuses WHERE included") == 3
+    assert gifts_left() == 0
+    assert sql("SELECT COUNT(*) FROM order_bonuses WHERE NOT included") == 5
+
+
+def test_a_shared_line_is_served_in_order_whichever_combo_gave_the_gift_back(service):
+    snack = service.place_order("u-w0", "w0", SNACK_WAIT).value["orderId"]
+    hero = service.place_order("u-w1", "w1", WAIT).value["orderId"]
+    assert bonus(service, "u-w1", hero)["ahead"] == 1
+    service.cancel_order("u-alice", service.gifted[0])    # a Hero Set gives its sticker back
+    assert bonus(service, "u-w0", snack)["included"]       # the Snack Set was first in line
+    assert bonus(service, "u-w1", hero)["ahead"] == 0
+    assert gifts_left() + gifts_held() == 3
+
+
+def test_both_combos_cancel_and_wait_at_once_and_the_gift_keeps_its_books(service):
+    jobs = [lambda n=n: service.cancel_order("u-alice", service.gifted[n]) for n in range(3)]
+    jobs += [lambda n=n: service.place_order(f"u-w{n}", f"w{n}", WAIT if n % 2 else SNACK_WAIT)
+             for n in range(PEOPLE)]
+    race(*jobs)
+    assert gifts_left() + gifts_held() == 3
+    assert gifts_left() == 0
+    assert sql("SELECT COUNT(*) FROM order_bonuses WHERE waiting") == PEOPLE - 3
+
+
+def test_an_order_with_both_combos_and_a_restock_at_the_same_moment(service):
+    both = [{"itemId": "combo-hero-set", "qty": 1, "waitForGift": True},
+            {"itemId": "combo-snack-set", "qty": 1, "waitForGift": True}]
+    jobs = [lambda n=n: service.place_order(f"u-w{n}", f"w{n}", both) for n in range(3)]
+    jobs += [lambda: service.add_gift_stock("gift-hero-sticker", 2),
+             lambda: service.cancel_order("u-alice", service.gifted[0])]
+    race(*jobs)                                          # no deadlock, nothing lost
+    assert gifts_left() + gifts_held() == 3 + 2
+    assert sql("SELECT COUNT(*) FROM order_bonuses WHERE waiting") == 6 - 3

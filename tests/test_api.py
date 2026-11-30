@@ -282,6 +282,58 @@ def test_leaving_an_entry_that_is_not_yours_gives_404():
 
 # ---------- correlation id ----------
 
+# ---------- staff: bonus gifts ----------
+
+def new_gift_body(**extra):
+    return {"id": f"gift-{secrets.token_hex(4)}", "name": "Cape", "quantity": 2, **extra}
+
+
+def test_customers_cannot_see_or_add_gifts():
+    assert client.get("/gifts", headers=ALICE).status_code == 403
+    response = client.post("/gifts", json=new_gift_body(), headers=ALICE)
+    assert response.status_code == 403
+    assert_error_shape(response, "FORBIDDEN")
+
+
+def test_staff_add_a_gift_then_the_same_id_gives_409():
+    body = new_gift_body()
+    response = client.post("/gifts", json=body, headers=STAFF)
+    assert response.status_code == 201
+    assert (response.json()["giftId"], response.json()["remaining"]) == (body["id"], 2)
+    again = client.post("/gifts", json=body, headers=STAFF)
+    assert again.status_code == 409
+    assert_error_shape(again, "GIFT_ID_TAKEN")
+
+
+def test_stock_for_an_unknown_gift_gives_404():
+    response = client.post("/gifts/gift-nope/stock", json={"quantity": 1}, headers=STAFF)
+    assert response.status_code == 404
+    assert_error_shape(response, "GIFT_NOT_FOUND")
+
+
+def test_a_combo_with_two_gifts_links_them_and_the_old_route_gives_422():
+    first = client.post("/gifts", json=new_gift_body(), headers=STAFF).json()["giftId"]
+    second = client.post("/gifts", json=new_gift_body(quantity=0), headers=STAFF).json()["giftId"]
+    body = {**new_combo_body(), "gifts": [{"giftId": first, "qty": 1}, {"giftId": second, "qty": 1}]}
+    del body["bonusGifts"]
+    response = client.post("/items", json=body, headers=STAFF)
+    assert response.status_code == 201
+    entry = response.json()
+    assert [g["giftId"] for g in entry["gifts"]] == sorted([first, second])
+    assert (entry["bonusRemaining"], entry["bonusAvailable"]) == (0, False)  # the second ran out
+    old = client.post(f"/items/{body['id']}/bonus-gifts", json={"quantity": 1}, headers=STAFF)
+    assert old.status_code == 422
+    assert_error_shape(old, "COMBO_GIFT_AMBIGUOUS")
+
+
+def test_linking_a_gift_that_does_not_exist_gives_422():
+    body = {**new_combo_body(), "gifts": [{"giftId": "gift-nope", "qty": 1}]}
+    del body["bonusGifts"]
+    response = client.post("/items", json=body, headers=STAFF)
+    assert response.status_code == 422
+    assert_error_shape(response, "INVALID_ITEM")
+
+
 def test_every_response_carries_a_request_id():
     assert client.get("/healthz").headers["X-Request-ID"].startswith("req_")
 

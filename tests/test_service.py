@@ -30,8 +30,8 @@ def remaining(batch_id):
 
 def gifts_left():
     with engine.connect() as conn:
-        return conn.execute(text("SELECT remaining FROM bonus_gifts"
-                                 " WHERE combo_id = 'combo-hero-set'")).scalar()
+        return conn.execute(text("SELECT remaining FROM gifts"
+                                 " WHERE id = 'gift-hero-sticker'")).scalar()
 
 
 def order_count():
