@@ -1,35 +1,35 @@
 Schemathesis v4.33.2
 ━━━━━━━━━━━━━━━━━━━━
 
- ✅  Loaded specification from http://127.0.0.1:8001/openapi.json (in 0.47s)
+ ✅  Loaded specification from http://127.0.0.1:8001/openapi.json (in 0.39s)
 
      Base URL:         http://127.0.0.1:8001/
      Specification:    Open API 3.1.0
-     Operations:       22 selected / 22 total
+     Operations:       20 selected / 20 total
 
  ✅  API capabilities:
 
      Supports NULL byte in headers:                            ✘
      Accepts backslash and control characters in URL paths:    ✓
 
- ✅  Examples (in 0.69s)
+ ✅  Examples (in 0.56s)
 
-     ✅  4 passed  ⏭  18 skipped
+     ✅  4 passed  ⏭  16 skipped
 
  ✅  Coverage (in 2.98s)
 
-     ✅ 22 passed
+     ✅ 20 passed
 
- ✅  Fuzzing (in 13.12s)
+ ✅  Fuzzing (in 12.79s)
 
-     ✅ 22 passed
+     ✅ 20 passed
 
- ✅  Stateful (in 2.54s)
+ ✅  Stateful (in 2.51s)
 
-     Scenarios:    54
-     API Links:    9 covered / 29 selected / 29 total (29 inferred)
+     Scenarios:    56
+     API Links:    8 covered / 18 selected / 18 total (18 inferred)
 
-     ✅ 54 passed
+     ✅ 56 passed
 
 =================================== WARNINGS ===================================
 
@@ -50,12 +50,6 @@ Authentication failed: 10 operations returned only 401/403 responses
 
 💡 Ensure valid authentication credentials are set via `--auth` or `-H`
 
-Missing test data: 1 operation repeatedly returned 404 Not Found, preventing tests from reaching your API's core logic
-
-  - POST /waitlist/{entry_id}/claim
-
-💡 Add a link from POST /items/{item_id}/waitlist, or supply the identifiers it returns in your config file
-
 Schema validation mismatch: 1 operation mostly rejected generated data due to validation errors, indicating schema constraints don't match API validation
 
   - POST /orders
@@ -65,8 +59,8 @@ Schema validation mismatch: 1 operation mostly rejected generated data due to va
 =================================== SUMMARY ====================================
 
 API Operations:
-  Selected: 22/22
-  Tested: 22
+  Selected: 20/20
+  Tested: 20
 
 Test Phases:
   ✅ Examples
@@ -76,12 +70,11 @@ Test Phases:
 
 Warnings:
   ⚠️ Authentication failed: 10 operations returned only 401/403 responses
-  ⚠️ Missing test data: 1 operation repeatedly returned 404 responses
   ⚠️ Schema validation mismatch: 1 operation mostly rejected generated data
 
 Test cases:
-  1489 generated, 1489 passed
+  1422 generated, 1422 passed
 
 Seed: 387
 
-============================= 3 warnings in 19.53s =============================
+============================= 2 warnings in 19.01s =============================

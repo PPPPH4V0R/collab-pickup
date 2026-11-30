@@ -1,18 +1,13 @@
 Demo data reset. API http://127.0.0.1:8001
 
-1. Alice buys every Hero Burger on sale
-  burgers on sale : 0
-2. Bob joins the waitlist
-  bob's entry     : WAITING
-3. Alice cancels a one-burger order
-  bob's entry     : OFFERED, held until 2026-11-29T17:43:45Z
-  burgers on sale : 0  (the unit went to bob, not back on sale)
-  alice orders 1  : SOLD_OUT  (she cannot take bob's unit)
-4. Bob claims the held burger
-  bob's order     : PENDING_PAYMENT, CAD 14.00, ready by 2026-11-29T17:48:45Z
-  after payment   : PAID
-  bob's entry     : CLAIMED
-5. Staff hand it over
-  staff           : PREPARING
-  staff           : READY
-  staff           : PICKED_UP
+1. Alice buys three Hero Sets and takes every bonus gift
+  Hero Set gifts  : 0 in stock, 0 waiting
+2. Bob orders a Hero Set and joins the gift waitlist
+  bob's gift      : On the waitlist, 0 ahead
+  Hero Set gifts  : 0 in stock, 1 waiting
+3. Alice cancels one order
+  bob's gift      : Included  (the returned gift went to his order)
+  Hero Set gifts  : 0 in stock, 0 waiting  (it never went back to stock)
+4. Bob's order is paid and reaches the kitchen
+  bob's order     : PAID
+  staff queue     : bob: 1 Hero Set -- Give 1 bonus gift
