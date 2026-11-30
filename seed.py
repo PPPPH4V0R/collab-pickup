@@ -1,13 +1,18 @@
 # Resets the database to the demo data. Every demo script calls reset()
 # first, so each run starts from the same state.
 # Run: python seed.py
+#      python seed.py --if-empty   (only when there are no users yet; used by
+#                                   the container, so a restart keeps the data)
+import os
+import sys
 from sqlalchemy import create_engine, text
 from app.auth import hash_password
 from app.config import settings
 
 # The demo users all get this password. It is demo data, not a secret:
 # real secrets (the database password, the JWT key) stay in .env.
-DEMO_PASSWORD = "collab123"
+# A deployment that anyone can reach sets its own DEMO_PASSWORD instead.
+DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD", "collab123")
 
 USERS = [("u-alice", "alice", "customer"),
          ("u-bob", "bob", "customer"),
@@ -88,7 +93,16 @@ def reset(engine):
                          {"g": gift_id, "off": offset, "q": quantity})
 
 
+def has_users(engine):
+    with engine.connect() as conn:
+        return conn.execute(text("SELECT EXISTS (SELECT 1 FROM users)")).scalar()
+
+
 if __name__ == "__main__":
-    reset(create_engine(settings.database_url))
+    engine = create_engine(settings.database_url)
+    if "--if-empty" in sys.argv and has_users(engine):
+        print("Demo data: the database already has data, left as it is.")
+        sys.exit(0)
+    reset(engine)
     print("Demo data loaded: users alice, bob (customers) and staff; Lemonade; "
           "Hero Burger, Blue Soda, Fries, Hero Set and Snack Set sharing 3 Hero stickers.")

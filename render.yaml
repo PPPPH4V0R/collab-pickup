@@ -1,0 +1,26 @@
+# Hosting on Render (render.com): New > Blueprint > this repository.
+# Render builds the Dockerfile and creates the database; DATABASE_URL and
+# JWT_SECRET are filled in by Render, DEMO_PASSWORD is asked for once.
+services:
+  - type: web
+    name: collab-pickup
+    runtime: docker
+    plan: free
+    region: virginia
+    healthCheckPath: /readyz
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: collab-pickup-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DEMO_PASSWORD
+        sync: false
+
+databases:
+  - name: collab-pickup-db
+    plan: free
+    region: virginia
+    databaseName: collab_pickup
+    user: collab

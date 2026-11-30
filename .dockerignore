@@ -1,0 +1,14 @@
+# Keep local-only and secret files out of the image.
+.git/
+.venv/
+.env
+.pgdata/
+.pgdata.log
+.idea/
+__pycache__/
+*.pyc
+*.log
+.pytest_cache/
+.schemathesis/
+.hypothesis/
+scripts/新建文本文档.txt

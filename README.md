@@ -128,6 +128,8 @@ static/          customer site (login, customer, checkout) and staff site (staff
 openapi.json     the published contract
 db.ps1           start/stop the private PostgreSQL instance
 start.bat        one-click start; stop.bat stops the database
+Dockerfile       one image with the API, the worker and MockPay (deploy/start.sh starts them)
+render.yaml      hosting on Render: the image plus a PostgreSQL database
 ```
 
 ## Setup (Windows, PowerShell)
@@ -295,6 +297,23 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log      # API and
 The customer site is http://127.0.0.1:8000/customer and the staff site
 http://127.0.0.1:8000/staff. The demo scripts and tests run the same way
 (`python scripts/payment_demo.py`, `python -m pytest -q`).
+
+## Container image and hosting (Render)
+
+`Dockerfile` builds one image with the API, the payment worker and MockPay;
+`deploy/start.sh` applies new migrations, loads the demo data only into an
+empty database (a restart keeps the orders), then starts the three processes.
+If any of them stops, the container stops and the platform restarts it.
+PostgreSQL runs outside the image. Settings come from the environment:
+`DATABASE_URL`, `JWT_SECRET`, and optionally `DEMO_PASSWORD` (the demo users'
+password; a public deployment sets its own instead of `collab123`).
+
+`render.yaml` describes the hosted version for Render: in the Render
+dashboard choose **New > Blueprint** and this repository. Render builds the
+image, creates a PostgreSQL database, fills in `DATABASE_URL` and a random
+`JWT_SECRET`, and asks once for `DEMO_PASSWORD`. Its health check is
+`/readyz`. On the free plan the service sleeps after 15 minutes without
+visitors and takes about a minute to wake up.
 
 ## Demo scripts
 
@@ -624,5 +643,6 @@ Combo suggestions; pickup numbers (staff match orders by the customer's
 username); a way for staff to mark an order needing attention as resolved;
 choosing a different drink for each unit of the same combo in one order (the
 website applies one choice to every unit of a combo line; the API takes one
-line per choice); Docker Compose (the project runs with one documented
-command, `start.bat`).
+line per choice); Docker Compose for local runs (locally the project runs
+with one documented command, `start.bat`; the container image is used for
+hosting).
