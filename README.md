@@ -411,6 +411,7 @@ Every error has the same shape:
 | 409 | `SOLD_OUT` | Not with the same key (it replays `SOLD_OUT`); order later with a new key |
 | 409 | `ORDER_NOT_CANCELLABLE` (being prepared, or already ended) | No |
 | 409 | `ORDER_NOT_ADVANCEABLE` (staff: no next pickup step) | No |
+| 409 | `INVALID_TRANSITION` (the order or waitlist entry changed state at the same moment) | No: read it again |
 | 409 | `ITEM_NOT_SOLD_OUT`, `ALREADY_ON_WAITLIST`, `OFFER_NOT_AVAILABLE`, `WAITLIST_ENTRY_CLOSED` (waitlist) | No |
 | 404 | `WAITLIST_ENTRY_NOT_FOUND` (also for someone else's entry) | No |
 | 422 | `WAITLIST_NOT_ALLOWED` (only limited single items) | No |

@@ -47,6 +47,7 @@ Every error has the shape `{"error": {"code", "message", "details"}}`.
 | `WAITLIST_ENTRY_NOT_FOUND` | 404 | No such waitlist entry among yours | No | Check the entry id |
 | `WAITLIST_NOT_ALLOWED` | 422 | Only limited single items have a waitlist | No | Wait for the combo's sold-out item instead |
 | `ORDER_NOT_ADVANCEABLE` | 409 | Staff: the order has no next pickup step (not paid, or already picked up) | No | Refresh the order queue |
+| `INVALID_TRANSITION` | 409 | The order or waitlist entry changed state at the same moment, so this change no longer applies | No | Read it again; the new state shows what happened |
 | `USERNAME_TAKEN` | 409 | Someone already registered this username | No | Register with another username |
 | `ITEM_ID_TAKEN` | 409 | A menu item with this id already exists | No | Choose another id |
 | `PER_ORDER_LIMIT` | 422 | More units of an item than one order may take | No | Lower the quantity and use a NEW key |
