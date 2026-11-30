@@ -29,7 +29,7 @@ MockPay (port 4000), PostgreSQL (port 5434).
 
 ## Features
 
-- `GET /menu`: items and combos with live availability; each combo's `gifts` (name, how many per unit, how many left, how many wait, what a restock does) and whether it still comes with all of them (`bonusAvailable`, `bonusRemaining`); `nextRelease` (a single item: when its next batch goes on sale; a combo: when the next stock of one of its gifts arrives, with `nextBonusGifts`); `readyIfOrderedNow`
+- `GET /menu`: items and combos with live availability; each combo's `gifts` (name, how many per unit, how many left, how many wait, what a restock does) and whether it still comes with all of them (`bonusAvailable`, `bonusRemaining`); `nextRelease` (a single item: when its next batch goes on sale; a combo: when the next stock of one of its gifts arrives, with `nextBonusGifts`); `readyIfOrderedNow`. Hidden items are left out; staff add `?includeHidden=true` to see them, marked `hidden` (for anyone else the parameter is ignored, so the menu stays public and never answers 401 or 403). A combo's parts and options carry their names, since a hidden part is not on the menu itself
 - `POST /orders`: place an order; `Idempotency-Key` header required
   - combos are expanded into their items; one stock pool per item
   - an order line may carry optional `choices` for a combo, e.g. `{"drink": "drink-lemonade"}` instead of the default Blue Soda; a line without choices gets the defaults, exactly as before; a choice the slot does not offer → `422 INVALID_CHOICE`
@@ -48,7 +48,9 @@ MockPay (port 4000), PostgreSQL (port 5434).
 - Order rules (staff only): `GET /order-rules`, `POST /order-rules` (`{category, minQty}`: at least minQty food / drink / other items per order), `DELETE /order-rules/{id}` (switches it off). No rule is active in the demo data
 - Gift waitlist: when a combo's gift has run out, an order line can ask to wait for it (`waitForGift`). Each gift has one line, shared by every combo that links it. A gift that comes back from a cancelled, failed or expired order goes straight to whoever waited longest for that gift, whichever combo they ordered, and is added to that order (no claiming, no extra payment); restocked gifts go to the line first too, unless the gift clears its line on restock. Orders show `waiting` and `ahead` per gift; `GET /waitlist` lists your places in line and `DELETE /waitlist/{id}` leaves one (see "Gift waitlist")
 - `POST /items/{id}/batches` (staff only): schedule a release batch
-- `POST /items` (staff only): add a single item or a combo to the menu. A combo is made of existing single items and uses their stock and per-order limits; a new limited item shows as sold out until it gets a batch. Id taken → `409 ITEM_ID_TAKEN`; a broken menu rule → `422 INVALID_ITEM` with `details.reason`. A combo links existing gifts with `gifts: [{giftId, qty}]`; a combo created the older way, with `bonusGifts` (and `clearWaitlistOnRestock`), gets a gift of its own, `gift-<combo id>`
+- `POST /items` (staff only): add a single item or a combo to the menu. A combo is made of existing single items and uses their stock and per-order limits; a new limited item shows as sold out until it gets a batch. Id taken → `409 ITEM_ID_TAKEN`; a broken menu rule → `422 INVALID_ITEM` with `details.reason`. A combo links existing gifts with `gifts: [{giftId, qty}]`; a combo created the older way, with `bonusGifts` (and `clearWaitlistOnRestock`), gets a gift of its own, `gift-<combo id>`. A combo may set `slots: [{slot, default, options}]`: where the customer may choose (the default is one of its components, the options are single items on the menu). A new combo may not use hidden items
+- `PATCH /items/{id}` (staff only): `{"hidden": true}` hides an item, `false` shows it again (see "Hiding items and editing combos"); the answer lists `usedByCombos`, the combos on the menu that still contain it. A hidden item cannot be ordered on its own (`422 ITEM_HIDDEN`); inside a combo it still sells
+- `POST /items/{id}/replace` (staff only): edit a combo. The body is a new combo (as for `POST /items`); in one transaction it is added and the old one hidden. The old one must be a combo on the menu (`404 ITEM_NOT_FOUND`, `422 NOT_A_COMBO`, `422 ITEM_HIDDEN`); the new id must be free (`409 ITEM_ID_TAKEN`)
 - Gifts (staff only): `GET /gifts` (stock, how many wait, the next scheduled stock), `POST /gifts` (`{id, name, quantity, clearWaitlistOnRestock}`; id taken → `409 GIFT_ID_TAKEN`), `POST /gifts/{id}/stock` (add stock now, or with `releaseAt` (with a time zone) at that time: the payment worker releases it then, exactly once; no such gift → `404 GIFT_NOT_FOUND`)
 - `POST /items/{id}/bonus-gifts` (staff only, the older way): add stock to a combo's gift, for a combo with exactly one gift (otherwise `422 COMBO_GIFT_AMBIGUOUS`: use the gift itself)
 - `GET /staff/orders-needing-attention` (staff only): orders whose refund failed after every retry, or whose payment could not be confirmed either way, for a person to check and refund by hand
@@ -63,13 +65,16 @@ MockPay (port 4000), PostgreSQL (port 5434).
 `POST /auth/register`, `POST /items`, `POST /items/{id}/bonus-gifts`,
 `GET /staff/orders-needing-attention`, the pickup operations (`GET /staff/orders`,
 `POST /staff/orders/{id}/advance`), the gift waitlist operations (`GET /waitlist`,
-`DELETE /waitlist/{id}`) and the gift operations (`GET /gifts`, `POST /gifts`,
-`POST /gifts/{id}/stock`) were added after the first version of the contract; orders gained new status values (`PAID`,
+`DELETE /waitlist/{id}`), the gift operations (`GET /gifts`, `POST /gifts`,
+`POST /gifts/{id}/stock`) and hiding and editing (`PATCH /items/{id}`,
+`POST /items/{id}/replace`) were added after the first version of the contract; orders gained new status values (`PAID`,
 `FAILED`, `EXPIRED`, `REFUNDED`, `PREPARING`, `READY`, `PICKED_UP`) in the
 existing `status` string and a new field `readyBy`; menu entries gained
-`nextRelease`, `nextBonusGifts`, `category`, `choices` and `gifts`, order
-gifts `giftId` and `giftName`, the menu `readyIfOrderedNow`, adding bonus gifts
-an optional `releaseAt`, new items an optional `category` and `gifts`, the order rules operations were added, and **order lines
+`nextRelease`, `nextBonusGifts`, `category`, `choices`, `gifts` and `hidden`
+(and names for their parts and options), order gifts `giftId` and `giftName`,
+order lines `name` and `choiceNames`, the menu `readyIfOrderedNow` and an
+optional `includeHidden` parameter, adding bonus gifts an optional
+`releaseAt`, new items an optional `category`, `gifts` and `slots`, the order rules operations were added, and **order lines
 gained the optional `choices` field** (the change the proposal planned: "add an
 optional choices field to combo lines; clients that omit it get the default
 item"). These are **backward-compatible** changes: they only add operations,
@@ -84,9 +89,11 @@ contract from Git (`git show f255bfe:openapi.json`), compares it with today's
 `openapi.json`, and fails if any operation, parameter or response field was
 removed, a response field that was always present became optional, or a
 request gained a required field; then it lists every addition. The last
-report is in `compat_output.txt` (0 breaking changes). Items cannot be edited or deleted
-through the API on purpose: existing orders refer to them (their lines, prices
-and batches), and changing or removing an item would rewrite order history.
+report is in `compat_output.txt` (0 breaking changes). Items cannot be changed in
+place or deleted through the API on purpose: existing orders refer to them
+(their lines, prices and batches), and changing or removing an item would
+rewrite order history. They are hidden instead, and a combo is edited by
+replacing it with a new one (see "Hiding items and editing combos").
 
 ## Project layout
 
@@ -110,7 +117,7 @@ mockpay/app.py   MockPay, the stand-in payment provider (its own process, data i
                  failures forced per request with X-Demo-* headers)
 migrations/      001_core.sql, 002_waitlist_outbox.sql, 003_payments.sql, 004_pickup_waitlist.sql,
                  005_rejoin_gift_releases.sql, 006_choices_order_rules.sql,
-                 007_gift_waitlist.sql, 008_gift_types.sql
+                 007_gift_waitlist.sql, 008_gift_types.sql, 009_hidden_items.sql
 migrate.py       applies the migrations in order, once each
 seed.py          resets the database to the demo data
 scripts/         payment_demo.py, waitlist_demo.py, race.py, double_submit.py, attacks.py,
@@ -234,9 +241,15 @@ and error codes are demonstrated with `/docs`, the scripts and the tests.
   next scheduled stock) with a form to add stock now or later (the result
   says how many went to the waitlist and how many to stock, or that the
   waitlist was cleared), and forms to add a release batch, a new gift (with
-  *A restock clears its waitlist*), a new item, or a new combo with its items
-  and gifts. After every staff action the pickup queue is read again, so a
-  gift that went to a waiting order shows at once.
+  *A restock clears its waitlist*), a new item, or a new combo with its items,
+  choices (a name such as *drink*, the default, and the items to choose
+  from) and gifts. After every staff action the pickup queue is read again,
+  so a gift that went to a waiting order shows at once. Every inventory row
+  has *Hide* / *Show* (hidden items are marked *Hidden*), and a combo *Edit*.
+  Hiding an item that combos still contain opens a dialog: *Hide these combos
+  too*, *Edit <combo>* (only where the item is a choice), or *Keep them as
+  they are*. *Edit* fills the combo form with the combo as it is, with the id
+  `<id>-2`; *Save changes* replaces it.
 
 Each browser tab keeps its own login (the token is in `sessionStorage`), so
 one tab can be the customer site and another the staff site. Without a valid
@@ -368,13 +381,14 @@ python -m pytest -q
 | `tests/test_domain.py` | every business rule in `domain.py` on plain objects | nothing |
 | `tests/test_service_memory.py` | the use cases on the in-memory repository: order, replay, key reuse, ownership, cancel, registration, new items and combos, gift stock | nothing |
 | `tests/test_service.py` | the same use cases on the real database, plus 8 concurrent sign-ups with one username, a new item selling after its first batch, and 20 orders racing 10 gift top-ups (the counts must balance) | PostgreSQL running |
-| `tests/test_api.py` | the HTTP layer with FastAPI's TestClient: 401, 403, 400 and the one error shape; registration (201, 409, role ignored); new menu items (403, 201, 409, 422, 400); pages are never cached; staff-only routes (orders needing attention, the pickup queue, order rules) refuse customers; a scheduled gift needs a time zone; waitlist and choice errors (400, 404, 422); an order breaking a rule (422); gifts (403, 201, 409, 404, a combo with two gifts, `COMBO_GIFT_AMBIGUOUS` 422, linking a missing gift 422); `X-Request-ID` kept, replaced or made, and saved on the outbox entry | PostgreSQL for the tests that reach it (about half: registration, new items, gifts, waitlist, choices, order rules, correlation id) |
+| `tests/test_api.py` | the HTTP layer with FastAPI's TestClient: 401, 403, 400 and the one error shape; registration (201, 409, role ignored); new menu items (403, 201, 409, 422, 400); pages are never cached; staff-only routes (orders needing attention, the pickup queue, order rules) refuse customers; a scheduled gift needs a time zone; waitlist and choice errors (400, 404, 422); an order breaking a rule (422); gifts (403, 201, 409, 404, a combo with two gifts, `COMBO_GIFT_AMBIGUOUS` 422, linking a missing gift 422); hiding and editing (403, 404, 409, 422, `includeHidden` only for staff); `X-Request-ID` kept, replaced or made, and saved on the outbox entry | PostgreSQL for the tests that reach it (about half: registration, new items, gifts, waitlist, choices, order rules, correlation id) |
 | `tests/test_contract.py` | the committed `openapi.json` equals the contract the code generates | nothing |
 | `tests/test_worker.py` | every branch of the payment worker with a fake provider and a test clock: paid, declined, timeout then asked, retries and backoff then give up, backoff jitter within ×0.5–×1.5 and fixed when the random numbers are injected, expiry, no charge for an expired or cancelled order, an earlier charge found after expiry and refunded, a charge never confirmed in 5 tries found later and refunded (or sent to staff), a decline never looked up, cancel during a charge refunded, refund failing → needs attention, a crashed worker's entry sent after its lease | nothing |
 | `tests/test_worker_postgres.py` | the worker's SQL: two workers never claim the same entry (`SKIP LOCKED`), results commit with the order and the stock, expiry and a failed refund | PostgreSQL running |
 | `tests/test_pickup.py` | the pickup steps one at a time, no cancelling once preparing, the staff queue with its gifts, `readyBy` | nothing |
 | `tests/test_gift_waitlist.py` | gift rules (line order, the rest to stock, keep or clear on restock, single items cannot wait, combos sharing one gift's stock, a unit getting the gifts left and waiting only for the missing ones, a returned gift going to that gift's line only) and the use cases in memory: joining, a Snack Set and a Hero Set in one line, a combo with several gifts, staff adding gifts and stock, a combo made the older way getting a gift of its own, returned gifts to the first in line, an ended or picked-up order leaving the line, a gift handed on when its order ends, leaving, restocks now and scheduled, places in line, the books always balance | nothing |
 | `tests/test_gift_waitlist_postgres.py` | races on PostgreSQL: a gift comes back while someone orders and waits, while the waiting order is cancelled, while the first in line leaves; restocks that serve or clear the line (also a scheduled one); places in line; 9 cancels and orders at once; a cancel paused on purpose while a gift is handed to it; Hero Sets and Snack Sets racing for the last stickers, sharing one line, cancelling and waiting at once, and orders with both combos racing a restock (no deadlock). After each, per gift: stock + held by live orders = ever added | PostgreSQL running |
+| `tests/test_hidden_items.py` | hiding and editing: a hidden item cannot be ordered alone but still sells inside a combo (as a part or a choice), a hidden combo cannot be ordered, choice rules, how a combo uses an item, what can be edited; in memory: hiding, editing, a failed edit changing nothing, an old order after its combo was replaced, a gift line untouched when the new combo links the same gift; on PostgreSQL: an edit saved with its choices, a failed edit rolled back, two edits of one combo at once (one wins), hiding while customers order (never a 500) | PostgreSQL for the last four |
 | `tests/test_migration_008.py` | upgrading a database with data from migrations 001–007 to 008, in a schema of its own that is rolled back: each combo's gift count becomes a gift with the same stock and restock rule, every order keeps its gift or its place in line, scheduled releases follow, `bonus_gifts` is gone | PostgreSQL running |
 | `tests/test_choices.py` | combo choices: defaults without choices, a choice replaces its slot's default, invalid choices refused, limits and availability with choices, a Milestone request body still orders the default drink, same key with another choice is a reuse | nothing |
 | `tests/test_order_rules.py` | order rules: the drink inside a combo counts, a switched-off rule does not apply, the sentences; adding and removing a rule | nothing |
@@ -438,6 +452,7 @@ Every error has the same shape:
 | 422 | `INVALID_ITEM` | No: fix the item as `details.reason` says |
 | 422 | `NOT_A_COMBO` | No: bonus gifts are for combos |
 | 422 | `INVALID_CHOICE` | No: pick one of the slot's options from the menu, new key |
+| 422 | `ITEM_HIDDEN` (ordering a hidden item on its own, or a hidden combo; editing a hidden combo) | No: refresh the menu |
 | 422 | `ORDER_RULE_VIOLATION` | No: add what the message asks for, new key |
 | 404 | `ORDER_RULE_NOT_FOUND` (staff) | No |
 | 500 | `INTERNAL_ERROR` | Yes, with the **same** Idempotency-Key: it replays or places the order once |
@@ -462,6 +477,24 @@ changes that unit's own row, never its order row; leaving the line locks just
 that one row, and a pickup locks its order and then its own rows. Nobody
 locks in the other direction. The `CHECK (remaining >= 0)` constraints are a last
 line of defence in the database.
+
+## Hiding items and editing combos
+
+Items are never deleted: orders, batches and combos refer to them. Staff
+hide an item instead (`items.hidden`, migration 009): it leaves the public
+menu and cannot be ordered on its own, but a combo that contains it keeps
+selling it, as a fixed part or as a choice the customer may still pick.
+Orders already placed are not affected; they show the item by name.
+
+A combo is edited by replacing it: `POST /items/{id}/replace` adds the new
+combo and hides the old one in one transaction, so if the new combo is
+refused (a taken id, a hidden item, a broken rule) the old one stays on the
+menu unchanged. Old orders keep pointing at the old combo, with its price
+and choices. Both hiding and editing lock the item's row first, so two
+edits of one combo at the same moment make one new combo; the other gets
+`ITEM_HIDDEN`. Gifts are linked by gift, so a new combo with the same gift
+shares its stock and its waitlist: whoever waits keeps their place
+(`test_hidden_items.py`).
 
 ## Gift waitlist
 
